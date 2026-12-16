@@ -24,6 +24,36 @@ import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
 import './LoginPage.css';
 
+const DEMO_STAFF_ACCOUNTS = [
+  {
+    key: 'staff1',
+    staffId: 'stf-1',
+    name: 'Suresh Patil',
+    username: 'suresh.p',
+    email: 'staff@athelitpro.com',
+    title: 'Production Floor Lead',
+    password: 'Staff@2026',
+  },
+  {
+    key: 'staff2',
+    staffId: 'stf-2',
+    name: 'Priya Sharma',
+    username: 'priya.s',
+    email: 'priya@athelitpro.com',
+    title: 'Designer & Print Specialist',
+    password: 'Staff@2026',
+  },
+  {
+    key: 'staff3',
+    staffId: 'stf-3',
+    name: 'Imran Shaikh',
+    username: 'imran.k',
+    email: 'imran@athelitpro.com',
+    title: 'Cutting Master',
+    password: 'Staff@2026',
+  },
+];
+
 export function LoginPage({ onLogin, customers }) {
   const [entryMode, setEntryMode] = useState('factory'); // 'factory' | 'customer'
   const [roleTab, setRoleTab] = useState('admin'); // 'staff' | 'admin'
@@ -99,12 +129,13 @@ export function LoginPage({ onLogin, customers }) {
       setEntryMode('factory');
       setRoleTab('admin');
       setIdentifier('admin@athelitpro.com');
-      setPassword('admin123');
-    } else if (type === 'staff') {
+      setPassword('Admin@2026');
+    } else if (type === 'staff1' || type === 'staff2' || type === 'staff3') {
+      const account = DEMO_STAFF_ACCOUNTS.find((s) => s.key === type) || DEMO_STAFF_ACCOUNTS[0];
       setEntryMode('factory');
       setRoleTab('staff');
-      setIdentifier('staff@athelitpro.com');
-      setPassword('staff123');
+      setIdentifier(account.email);
+      setPassword(account.password);
     } else if (type === 'customer') {
       setEntryMode('customer');
       setIdentifier('customer@apexathletics.in');
@@ -163,11 +194,12 @@ export function LoginPage({ onLogin, customers }) {
       if (roleTab === 'admin') {
         if (
           (normalized === 'admin@athelitpro.com' || normalized === 'admin' || normalized === 'arjun.m') &&
-          password === 'admin123'
+          password === 'Admin@2026'
         ) {
           setLoading(false);
           onLogin({
             role: 'admin',
+            staffId: 'stf-5',
             name: 'Arjun Menon',
             email: 'admin@athelitpro.com',
             title: 'Factory Operations Admin',
@@ -175,31 +207,30 @@ export function LoginPage({ onLogin, customers }) {
           return;
         }
         setLoading(false);
-        setError('Invalid Admin credentials. Try admin@athelitpro.com / admin123.');
+        setError('Invalid Admin credentials. Use admin@athelitpro.com / Admin@2026.');
         return;
       }
 
-      // Staff login
-      if (
-        (normalized === 'staff@athelitpro.com' ||
-          normalized === 'staff' ||
-          normalized === 'suresh.p' ||
-          normalized === 'priya@athelitpro.com') &&
-        password === 'staff123'
-      ) {
+      // Staff login (3 distinct factory staff accounts)
+      const matchedStaff = DEMO_STAFF_ACCOUNTS.find(
+        (s) =>
+          (normalized === s.email.toLowerCase() || normalized === s.username.toLowerCase()) &&
+          password === s.password
+      );
+      if (matchedStaff) {
         setLoading(false);
         onLogin({
           role: 'staff',
-          staffId: 'stf-1',
-          name: 'Suresh Patil',
-          email: 'staff@athelitpro.com',
-          title: 'Production Floor Lead',
+          staffId: matchedStaff.staffId,
+          name: matchedStaff.name,
+          email: matchedStaff.email,
+          title: matchedStaff.title,
         });
         return;
       }
 
       setLoading(false);
-      setError('Invalid Staff credentials. Try staff@athelitpro.com / staff123.');
+      setError('Invalid Staff credentials. Select a Staff Demo account or use Staff@2026.');
     }, 350);
   };
 
@@ -564,15 +595,23 @@ export function LoginPage({ onLogin, customers }) {
               <div className="demo-helper__actions">
                 <Button variant="secondary" size="sm" onClick={() => fillDemo('admin')}>
                   <Monitor size={13} />
-                  <span>Admin Demo</span>
+                  <span>Admin</span>
                 </Button>
-                <Button variant="secondary" size="sm" onClick={() => fillDemo('staff')}>
+                <Button variant="secondary" size="sm" onClick={() => fillDemo('staff1')}>
                   <Users size={13} />
-                  <span>Staff Demo</span>
+                  <span>Staff: Suresh</span>
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => fillDemo('staff2')}>
+                  <Users size={13} />
+                  <span>Staff: Priya</span>
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => fillDemo('staff3')}>
+                  <Users size={13} />
+                  <span>Staff: Imran</span>
                 </Button>
                 <Button variant="secondary" size="sm" onClick={() => fillDemo('customer')}>
                   <UserCheck size={13} />
-                  <span>Customer Demo</span>
+                  <span>Customer</span>
                 </Button>
               </div>
             </div>

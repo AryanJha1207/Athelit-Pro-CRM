@@ -16,12 +16,12 @@ export const GARMENT_SIZES = [
   '46', '44', '42', '40', '38', '36', '34', '32', '30', '28', '26', '24', '22', '20', '18',
 ];
 
-export function computeSizeTotals(sizeGrid) {
+export function computeSizeTotals(sizeGrid, sizes = GARMENT_SIZES) {
   const half = sizeGrid?.half || {};
   const full = sizeGrid?.full || {};
   const perSize = {};
   let grandTotal = 0;
-  for (const sz of GARMENT_SIZES) {
+  for (const sz of sizes) {
     const h = Number(half[sz]) || 0;
     const f = Number(full[sz]) || 0;
     const sum = h + f;
@@ -80,6 +80,26 @@ export const INITIAL_CUSTOMERS = [
     phone: '+91 99001 44589',
     city: 'Hyderabad, TS',
     segment: 'Athleisure',
+    portalEnabled: true,
+  },
+  {
+    id: 'cust-6',
+    name: 'Rahul Enterprises',
+    contactPerson: 'Rahul Verma',
+    email: 'orders@rahulenterprises.in',
+    phone: '+91 98210 55432',
+    city: 'Mumbai, MH',
+    segment: 'Teamwear Distributor',
+    portalEnabled: true,
+  },
+  {
+    id: 'cust-7',
+    name: 'Metro Sports Academy',
+    contactPerson: 'Siddharth Joshi',
+    email: 'kit@metrosports.in',
+    phone: '+91 98765 43210',
+    city: 'Nashik, MH',
+    segment: 'Sports Academy',
     portalEnabled: true,
   },
 ];
@@ -243,6 +263,11 @@ export const INITIAL_ORDERS = [
     items: [{ sku: 'AP-TRK-01', name: 'Tracks (4-Way Stretch)', qty: 300 }],
     totalQty: 300,
     stageId: 'stg-cutting',
+    cuttingTableId: 'tbl-02',
+    cuttingStatus: 'In Progress',
+    cuttingQueuedAt: '2026-12-15T09:15:00.000Z',
+    cuttingAssignedAt: '2026-12-15T09:40:00.000Z',
+    cuttingStartedAt: '2026-12-15T10:05:00.000Z',
     priority: 'Normal',
     assignedStaffId: 'stf-3',
     attentionFlag: false,
@@ -361,6 +386,145 @@ export const INITIAL_ORDERS = [
     attentionReason: 'Awaiting final size breakdown confirmation for 44 & 46.',
     internalNotes: 'Coordinate with Kabir on 46 count before cutting.',
     customerNote: 'Order received and queued for fabric cutting.',
+  },
+  {
+    id: 'ORD-2409',
+    billNo: 'AP-1025',
+    customerId: 'cust-6',
+    customerName: 'Rahul Enterprises',
+    productType: 'T-shirt',
+    title: 'Pro-Mesh Training Jersey',
+    designer: 'Priya Sharma',
+    cuttingMaster: 'Imran Shaikh',
+    orderPlacedBy: 'Rahul Verma',
+    partyBookingDate: '2026-12-12',
+    factoryBookingDate: '2026-12-13',
+    dueDate: '2026-12-22',
+    createdAt: '2026-12-13',
+    sizeGrid: {
+      half: { '42': 40, '40': 60, '38': 60, '36': 40 },
+      full: {},
+    },
+    items: [{ sku: 'AP-TSH-05', name: 'T-shirt (Pro-Mesh Jersey)', qty: 200 }],
+    totalQty: 200,
+    stageId: 'stg-cutting',
+    cuttingTableId: null,
+    cuttingStatus: 'Pending',
+    cuttingQueuedAt: '2026-12-16T08:30:00.000Z',
+    priority: 'High',
+    assignedStaffId: 'stf-3',
+    attentionFlag: false,
+    attentionReason: '',
+    internalNotes: 'Sublimation paper ready; waiting for cutting table allocation.',
+    customerNote: 'Order is in the cutting queue.',
+  },
+  {
+    id: 'ORD-2410',
+    billNo: 'AP-1089',
+    customerId: 'cust-7',
+    customerName: 'Metro Sports Academy',
+    productType: 'Shorts',
+    title: 'Academy Training Shorts',
+    designer: 'Priya Sharma',
+    cuttingMaster: 'Imran Shaikh',
+    orderPlacedBy: 'Siddharth Joshi',
+    partyBookingDate: '2026-12-13',
+    factoryBookingDate: '2026-12-14',
+    dueDate: '2026-12-24',
+    createdAt: '2026-12-14',
+    sizeGrid: {
+      half: { '40': 40, '38': 50, '36': 40, '34': 30 },
+      full: {},
+    },
+    items: [{ sku: 'AP-SHT-02', name: 'Shorts (Academy Training)', qty: 160 }],
+    totalQty: 160,
+    stageId: 'stg-cutting',
+    cuttingTableId: null,
+    cuttingStatus: 'Pending',
+    cuttingQueuedAt: '2026-12-16T10:15:00.000Z',
+    priority: 'Normal',
+    assignedStaffId: 'stf-3',
+    attentionFlag: false,
+    attentionReason: '',
+    internalNotes: 'Check side-panel mesh contrast.',
+    customerNote: 'Order is in the cutting queue.',
+  },
+];
+
+export const CUTTING_TABLE_STATUSES = {
+  AVAILABLE: 'Available',
+  OCCUPIED: 'Occupied',
+  PAUSED: 'Paused',
+  MAINTENANCE: 'Maintenance',
+};
+
+export const CUTTING_PROGRESS_STATUSES = {
+  PENDING: 'Pending',
+  IN_PROGRESS: 'In Progress',
+  PAUSED: 'Paused',
+  COMPLETED: 'Completed',
+};
+
+export const INITIAL_CUTTING_TABLES = [
+  {
+    id: 'tbl-01',
+    name: 'Table 01',
+    tableNumber: 1,
+    isActive: true,
+    status: CUTTING_TABLE_STATUSES.AVAILABLE,
+    assignedOrderId: null,
+    assignedAt: null,
+    startedAt: null,
+  },
+  {
+    id: 'tbl-02',
+    name: 'Table 02',
+    tableNumber: 2,
+    isActive: true,
+    status: CUTTING_TABLE_STATUSES.OCCUPIED,
+    assignedOrderId: 'ORD-2404',
+    assignedAt: '2026-12-15T09:40:00.000Z',
+    startedAt: '2026-12-15T10:05:00.000Z',
+  },
+  {
+    id: 'tbl-03',
+    name: 'Table 03',
+    tableNumber: 3,
+    isActive: true,
+    status: CUTTING_TABLE_STATUSES.AVAILABLE,
+    assignedOrderId: null,
+    assignedAt: null,
+    startedAt: null,
+  },
+  {
+    id: 'tbl-04',
+    name: 'Table 04',
+    tableNumber: 4,
+    isActive: true,
+    status: CUTTING_TABLE_STATUSES.AVAILABLE,
+    assignedOrderId: null,
+    assignedAt: null,
+    startedAt: null,
+  },
+  {
+    id: 'tbl-05',
+    name: 'Table 05',
+    tableNumber: 5,
+    isActive: true,
+    status: CUTTING_TABLE_STATUSES.AVAILABLE,
+    assignedOrderId: null,
+    assignedAt: null,
+    startedAt: null,
+  },
+  {
+    id: 'tbl-06',
+    name: 'Table 06',
+    tableNumber: 6,
+    isActive: true,
+    status: CUTTING_TABLE_STATUSES.AVAILABLE,
+    assignedOrderId: null,
+    assignedAt: null,
+    startedAt: null,
   },
 ];
 

@@ -1,70 +1,230 @@
-import React from 'react';
-import { ChevronRight, AlertTriangle } from 'lucide-react';
-import { Badge } from '../components/ui/Badge';
+import React, { useState } from 'react';
+import { Plus, Search, LayoutGrid, List } from 'lucide-react';
+import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
+import { Input } from '../components/ui/Input';
+import { Badge } from '../components/ui/Badge';
 import { StageProgress } from '../components/ui/StageProgress';
+import { isCuttingStage, matchesOrderSearch } from '../services/crmRepository';
 
 export function ProductionView({
-  orders,
-  stages,
-  searchQuery,
+  user,
+  orders = [],
+  stages = [],
+  customers = [],
+  staffList = [],
+  cuttingTables = [],
+  searchQuery = '',
+  onSearchChange,
   onSelectOrder,
-  onMoveStage,
+  onNewOrderPage,
 }) {
+  const [stageFilter, setStageFilter] = useState('all');
+  const [viewMode, setViewMode] = useState('board'); // 'board' | 'list'
+
+  const isAdmin = user?.role === 'admin';
+  const lastStageId = stages[stages.length - 1]?.id;
+
   const filtered = orders.filter((o) => {
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      o.id.toLowerCase().includes(q) ||
-      o.title.toLowerCase().includes(q) ||
-      o.customerName.toLowerCase().includes(q)
-    );
+    if (stageFilter !== 'all' && o.stageId !== stageFilter) return false;
+    return matchesOrderSearch(o, searchQuery, customers);
   });
+
+  const openOrdersCount = orders.filter((o) => o.stageId !== lastStageId).length;
+  const visibleStages =
+    stageFilter === 'all' ? stages : stages.filter((s) => s.id === stageFilter);
 
   return (
     <div className="crm-stack">
-      <div className="production-board">
-        {stages.map((stage, idx) => {
-          const stageOrders = filtered.filter((o) => o.stageId === stage.id);
-          const nextStage = stages[idx + 1];
+      {/* Header */}
+      <div className="cmd-header">
+        <div>
+          <h1 className="cmd-title">Production Board</h1>
+          <p className="cmd-subtitle">
+            {openOrdersCount} open {openOrdersCount === 1 ? 'order' : 'orders'} · Each order sits
+            under its current production stage. Click any card to manage.
+          </p>
+        </div>
+        {isAdmin && onNewOrderPage && (
+          <Button
+            variant="dark"
+            size="md"
+            style={{ borderRadius: '9999px' }}
+            onClick={onNewOrderPage}
+          >
+            <Plus size={16} />
+            <span>New order</span>
+          </Button>
+        )}
+      </div>
 
-          return (
-            <div key={stage.id} className="stage-column">
-              <div className="stage-column__header">
-                <div className="stage-column__title">
-                  <span className="stage-column__index">{idx + 1}</span>
-                  <span>{stage.name}</span>
+      {/* Toolbar: Search + Stage Filter Pills + View Toggle */}
+      <div className="ord-toolbar">
+        <div className="ord-toolbar__left">
+          <div style={{ width: 240 }}>
+            <Input
+              id="production-search"
+              size="sm"
+              icon={Search}
+              placeholder="Search party name, order no., or phone..."
+              value={searchQuery}
+              onChange={(e) => onSearchChange?.(e.target.value)}
+            />
+          </div>
+
+          <div
+            className="ord-pill-tabs"
+            role="tablist"
+            aria-label="Stage filter"
+            style={{ flexWrap: 'wrap' }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={stageFilter === 'all'}
+              className={`ord-pill-tab ${stageFilter === 'all' ? 'ord-pill-tab--active' : ''}`}
+              onClick={() => setStageFilter('all')}
+            >
+              All ({orders.length})
+            </button>
+            {stages
+              .filter((s) => orders.some((o) => o.stageId === s.id))
+              .map((stage) => {
+                const count = orders.filter((o) => o.stageId === stage.id).length;
+                return (
+                  <button
+                    key={stage.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={stageFilter === stage.id}
+                    className={`ord-pill-tab ${
+                      stageFilter === stage.id ? 'ord-pill-tab--active' : ''
+                    }`}
+                    onClick={() => setStageFilter(stage.id)}
+                  >
+                    {stage.name} ({count})
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+
+        <div className="ord-view-toggle" role="group" aria-label="View mode">
+          <button
+            type="button"
+            className={`ord-view-btn ${viewMode === 'board' ? 'ord-view-btn--active' : ''}`}
+            onClick={() => setViewMode('board')}
+            aria-label="Board view"
+            title="Board view"
+          >
+            <LayoutGrid size={15} />
+          </button>
+          <button
+            type="button"
+            className={`ord-view-btn ${viewMode === 'list' ? 'ord-view-btn--active' : ''}`}
+            onClick={() => setViewMode('list')}
+            aria-label="List view"
+            title="List view"
+          >
+            <List size={15} />
+          </button>
+        </div>
+      </div>
+
+      {viewMode === 'board' ? (
+        <div className="ord-board-grid">
+          {visibleStages.map((stage) => {
+            const sIdx = stages.findIndex((st) => st.id === stage.id);
+            const stageOrders = filtered.filter((o) => o.stageId === stage.id);
+
+            return (
+              <section key={stage.id} className="ord-col">
+                <div className="ord-col__header">
+                  <div>
+                    <div className="ord-col__title">{stage.name}</div>
+                    <div className="ord-col__sub">{stage.description}</div>
+                  </div>
+                  <span className="ord-col__count">{stageOrders.length}</span>
                 </div>
-                <Badge tone={stageOrders.length > 0 ? 'blue' : 'neutral'}>
-                  {stageOrders.length}
-                </Badge>
-              </div>
 
-              <div className="stage-column__body">
                 {stageOrders.length === 0 ? (
                   <div
                     style={{
-                      padding: '20px 12px',
+                      padding: '16px 10px',
                       textAlign: 'center',
-                      fontSize: 12.5,
+                      fontSize: 12,
                       color: 'var(--color-ink-muted)',
                       border: '1px dashed var(--color-border-strong)',
-                      borderRadius: 'var(--radius-md)',
+                      borderRadius: 12,
                     }}
                   >
-                    No orders in {stage.name}
+                    No orders
                   </div>
                 ) : (
-                  stageOrders.map((order) => (
-                    <div key={order.id} className="prod-card">
-                      <div className="prod-card__head">
-                        <span className="prod-card__id">
-                          {order.id} · {order.billNo || '—'}
-                        </span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                          {order.attentionFlag && (
-                            <AlertTriangle size={14} color="#b45309" title={order.attentionReason} />
-                          )}
+                  stageOrders.map((order) => {
+                    const custInit = (order.customerName || 'C')
+                      .split(' ')
+                      .map((w) => w[0])
+                      .join('')
+                      .slice(0, 2)
+                      .toUpperCase();
+                    const inCutting = isCuttingStage(stage);
+                    const assignedTable = order.cuttingTableId
+                      ? cuttingTables.find((t) => t.id === order.cuttingTableId)
+                      : null;
+
+                    return (
+                      <button
+                        key={order.id}
+                        type="button"
+                        className="ord-card"
+                        onClick={() => onSelectOrder(order)}
+                      >
+                        <div className="ord-card__identity">
+                          <span
+                            className="ord-card__thumb"
+                            aria-hidden="true"
+                            style={{ overflow: 'hidden' }}
+                          >
+                            {order.designImage ? (
+                              <img
+                                src={order.designImage}
+                                alt=""
+                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                              />
+                            ) : (
+                              custInit
+                            )}
+                          </span>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="ord-card__cust">{order.customerName}</div>
+                            <div className="ord-card__id">Order No. {order.id}</div>
+                          </div>
+                        </div>
+
+                        <h3 className="ord-card__title">{order.title}</h3>
+
+                        {/* Segmented Stage Bar */}
+                        <div className="ord-seg-bar" aria-hidden="true">
+                          {stages.map((st, i) => (
+                            <span
+                              key={st.id}
+                              className={`ord-seg-bar__item ${
+                                i <= sIdx ? 'ord-seg-bar__item--filled' : ''
+                              }`}
+                            />
+                          ))}
+                        </div>
+
+                        <div className="ord-card__meta">
+                          {inCutting
+                            ? assignedTable
+                              ? `${assignedTable.name} · ${order.cuttingStatus || 'Pending'}`
+                              : 'Waiting for cutting table'
+                            : `${order.totalQty} pcs · ${order.productType || 'T-shirt'}`}
+                        </div>
+
+                        <div className="ord-card__badges">
                           <Badge
                             tone={
                               order.priority === 'Urgent'
@@ -76,47 +236,69 @@ export function ProductionView({
                           >
                             {order.priority}
                           </Badge>
+                          <Badge tone="blue">Due {order.dueDate}</Badge>
                         </div>
-                      </div>
-
-                      <h3 className="prod-card__title">{order.title}</h3>
-
-                      <div className="prod-card__meta">
-                        <span>
-                          {order.customerName} · {order.productType || 'T-shirt'}
-                        </span>
-                        <span>
-                          Qty: {order.totalQty} · Due {order.dueDate}
-                        </span>
-                      </div>
-
-                      <StageProgress stages={stages} currentStageId={order.stageId} compact />
-
-                      <div className="prod-card__actions">
-                        <Button variant="ghost" size="sm" onClick={() => onSelectOrder(order)}>
-                          Details
-                        </Button>
-                        {nextStage ? (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={() => onMoveStage(order.id, nextStage.id)}
-                          >
-                            <span>To {nextStage.name}</span>
-                            <ChevronRight size={14} />
-                          </Button>
-                        ) : (
-                          <Badge tone="success">Final Stage</Badge>
-                        )}
-                      </div>
-                    </div>
-                  ))
+                      </button>
+                    );
+                  })
                 )}
-              </div>
+              </section>
+            );
+          })}
+        </div>
+      ) : (
+        <Card noPadding>
+          {filtered.length === 0 ? (
+            <div className="ui-empty">
+              <div className="ui-empty__title">No orders found</div>
             </div>
-          );
-        })}
-      </div>
+          ) : (
+            <div className="ui-table-wrap">
+              <table className="ui-table">
+                <thead>
+                  <tr>
+                    <th>Party & Order No.</th>
+                    <th>Product</th>
+                    <th>Qty</th>
+                    <th>Due Date</th>
+                    <th>Production Progress</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.map((order) => (
+                    <tr
+                      key={order.id}
+                      className="ui-table__row--clickable"
+                      onClick={() => onSelectOrder(order)}
+                    >
+                      <td>
+                        <div style={{ fontWeight: 700, color: 'var(--color-ink-primary)', fontSize: 14 }}>
+                          {order.customerName}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--color-ink-muted)' }}>
+                          Order No. {order.id}
+                          {order.billNo ? ` · ${order.billNo}` : ''}
+                        </div>
+                      </td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{order.title}</div>
+                        <div style={{ fontSize: 12, color: 'var(--color-ink-muted)' }}>
+                          {order.productType || 'T-shirt'}
+                        </div>
+                      </td>
+                      <td style={{ fontWeight: 600 }}>{order.totalQty}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{order.dueDate}</td>
+                      <td style={{ minWidth: 190 }}>
+                        <StageProgress stages={stages} currentStageId={order.stageId} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
     </div>
   );
 }

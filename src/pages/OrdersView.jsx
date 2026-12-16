@@ -5,39 +5,31 @@ import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Badge } from '../components/ui/Badge';
 import { StageProgress } from '../components/ui/StageProgress';
-import { ProductTypeIcon } from '../components/ui/ProductTypeIcon';
-import { PRODUCT_TYPES } from '../data/demoData';
+import { matchesOrderSearch } from '../services/crmRepository';
 
 export function OrdersView({
   user,
   orders,
   stages,
+  customers = [],
   staffList,
   searchQuery,
   onSearchChange,
   onSelectOrder,
   onNewOrderPage,
 }) {
-  const [filterTab, setFilterTab] = useState('all'); // 'all' | 'T-shirt' | 'Tracks' | 'Shorts' | 'Jacket'
+  const [filterParty, setFilterParty] = useState('all'); // 'all' | party name
   const [viewMode, setViewMode] = useState('board'); // 'board' | 'list'
 
   const isAdmin = user?.role === 'admin';
 
+  const partyNames = Array.from(
+    new Set(orders.map((o) => o.customerName).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+
   const filtered = orders.filter((o) => {
-    if (filterTab !== 'all' && o.productType !== filterTab) return false;
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      const hit =
-        o.id.toLowerCase().includes(q) ||
-        (o.billNo || '').toLowerCase().includes(q) ||
-        o.title.toLowerCase().includes(q) ||
-        o.customerName.toLowerCase().includes(q) ||
-        (o.productType || '').toLowerCase().includes(q) ||
-        (o.designer || '').toLowerCase().includes(q) ||
-        (o.cuttingMaster || '').toLowerCase().includes(q);
-      if (!hit) return false;
-    }
-    return true;
+    if (filterParty !== 'all' && o.customerName !== filterParty) return false;
+    return matchesOrderSearch(o, searchQuery, customers);
   });
 
   return (
@@ -71,30 +63,37 @@ export function OrdersView({
               id="orders-search"
               size="sm"
               icon={Search}
-              placeholder="Search order, customer or SKU..."
+              placeholder="Search party name, order no., or phone..."
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
             />
           </div>
 
-          <div className="ord-pill-tabs" role="tablist" aria-label="Product type filter">
-            {[
-              { id: 'all', label: 'All' },
-              ...PRODUCT_TYPES.map((t) => ({ id: t, label: t })),
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={filterTab === tab.id}
-                className={`ord-pill-tab ${filterTab === tab.id ? 'ord-pill-tab--active' : ''}`}
-                onClick={() => setFilterTab(tab.id)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              >
-                {tab.id !== 'all' && <ProductTypeIcon type={tab.id} size={13} />}
-                <span>{tab.label}</span>
-              </button>
-            ))}
+          <div className="ord-pill-tabs" role="tablist" aria-label="Party filter" style={{ flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filterParty === 'all'}
+              className={`ord-pill-tab ${filterParty === 'all' ? 'ord-pill-tab--active' : ''}`}
+              onClick={() => setFilterParty('all')}
+            >
+              All Parties ({orders.length})
+            </button>
+            {partyNames.map((party) => {
+              const count = orders.filter((o) => o.customerName === party).length;
+              return (
+                <button
+                  key={party}
+                  type="button"
+                  role="tab"
+                  aria-selected={filterParty === party}
+                  className={`ord-pill-tab ${filterParty === party ? 'ord-pill-tab--active' : ''}`}
+                  onClick={() => setFilterParty(party)}
+                >
+                  {party} ({count})
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -156,15 +155,6 @@ export function OrdersView({
                       .join('')
                       .slice(0, 2)
                       .toUpperCase();
-                    const staff = staffList.find((s) => s.id === order.assignedStaffId);
-                    const staffInit = staff
-                      ? staff.name
-                          .split(' ')
-                          .map((w) => w[0])
-                          .join('')
-                          .slice(0, 2)
-                          .toUpperCase()
-                      : '--';
 
                     return (
                       <button
@@ -173,32 +163,22 @@ export function OrdersView({
                         className="ord-card"
                         onClick={() => onSelectOrder(order)}
                       >
-                        <div className="ord-card__top">
-                          <div className="ord-card__identity">
-                            <span className="ord-card__thumb" aria-hidden="true" style={{ overflow: 'hidden' }}>
-                              {order.designImage ? (
-                                <img
-                                  src={order.designImage}
-                                  alt=""
-                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                />
-                              ) : (
-                                custInit
-                              )}
-                            </span>
-                            <div style={{ minWidth: 0 }}>
-                              <div className="ord-card__id">
-                                {order.id} · {order.billNo}
-                              </div>
-                              <div className="ord-card__cust">{order.customerName}</div>
-                            </div>
-                          </div>
-                          <span
-                            className="ord-card__staff"
-                            title={staff ? `Assigned to ${staff.name}` : 'Unassigned'}
-                          >
-                            {staffInit}
+                        <div className="ord-card__identity">
+                          <span className="ord-card__thumb" aria-hidden="true" style={{ overflow: 'hidden' }}>
+                            {order.designImage ? (
+                              <img
+                                src={order.designImage}
+                                alt=""
+                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                              />
+                            ) : (
+                              custInit
+                            )}
                           </span>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="ord-card__cust">{order.customerName}</div>
+                            <div className="ord-card__id">Order No. {order.id}</div>
+                          </div>
                         </div>
 
                         <h3 className="ord-card__title">{order.title}</h3>
@@ -215,11 +195,8 @@ export function OrdersView({
                           ))}
                         </div>
 
-                        <div className="ord-card__meta" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                          <ProductTypeIcon type={order.productType || 'T-shirt'} size={13} />
-                          <span>
-                            {order.productType || 'T-shirt'} · Qty {order.totalQty} · Step {sIdx + 1}/{stages.length}
-                          </span>
+                        <div className="ord-card__meta">
+                          {order.totalQty} pcs · {order.productType || 'T-shirt'}
                         </div>
 
                         <div className="ord-card__badges">
@@ -255,8 +232,8 @@ export function OrdersView({
               <table className="ui-table">
                 <thead>
                   <tr>
-                    <th>Order / Bill No</th>
-                    <th>Party & Product</th>
+                    <th>Party & Order No.</th>
+                    <th>Product</th>
                     <th>Designer / Master</th>
                     <th>Quantity</th>
                     <th>Delivery Date</th>
@@ -271,15 +248,17 @@ export function OrdersView({
                       onClick={() => onSelectOrder(order)}
                     >
                       <td>
-                        <div style={{ fontWeight: 700, color: 'var(--color-blue-primary)' }}>{order.id}</div>
+                        <div style={{ fontWeight: 700, color: 'var(--color-ink-primary)', fontSize: 14 }}>
+                          {order.customerName}
+                        </div>
                         <div style={{ fontSize: 12, color: 'var(--color-ink-muted)' }}>
-                          Bill: {order.billNo || '—'}
+                          Order No. {order.id}{order.billNo ? ` · Bill: ${order.billNo}` : ''}
                         </div>
                       </td>
                       <td>
                         <div style={{ fontWeight: 600 }}>{order.title}</div>
                         <div style={{ fontSize: 12.5, color: 'var(--color-ink-secondary)' }}>
-                          {order.customerName} · {order.productType || 'T-shirt'}
+                          {order.productType || 'T-shirt'}
                         </div>
                       </td>
                       <td>

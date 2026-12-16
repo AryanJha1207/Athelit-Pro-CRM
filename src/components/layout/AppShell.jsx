@@ -222,7 +222,7 @@ export function AppShell({
                     id="global-search"
                     type="text"
                     className="topbar-search-pill__input"
-                    placeholder="Find order, customer or SKU..."
+                    placeholder="Search party name, order no., or phone..."
                     value={searchQuery}
                     onChange={(e) => onSearchChange(e.target.value)}
                   />

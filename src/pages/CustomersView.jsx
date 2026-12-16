@@ -32,7 +32,8 @@ export function CustomersView({
     return (
       c.name.toLowerCase().includes(q) ||
       c.contactPerson.toLowerCase().includes(q) ||
-      c.city.toLowerCase().includes(q)
+      c.city.toLowerCase().includes(q) ||
+      (c.phone || '').toLowerCase().includes(q)
     );
   });
 

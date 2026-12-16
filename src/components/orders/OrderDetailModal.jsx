@@ -1,18 +1,49 @@
 import React, { useState, useEffect } from 'react';
-import { Check, AlertTriangle, CircleDot, Upload, X, Pencil, Plus } from 'lucide-react';
+import {
+  Check,
+  AlertTriangle,
+  CircleDot,
+  Upload,
+  X,
+  Pencil,
+  Plus,
+  Scissors,
+  Play,
+  Pause,
+  CheckCircle2,
+  ArrowLeftRight,
+  FileText,
+} from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
-import { GARMENT_SIZES, computeSizeTotals } from '../../data/demoData';
+import { AssignCuttingTableModal, getTableStatusTone } from '../cutting/AssignCuttingTableModal';
+import {
+  GARMENT_SIZES,
+  CUTTING_PROGRESS_STATUSES,
+  CUTTING_TABLE_STATUSES,
+  computeSizeTotals,
+} from '../../data/demoData';
+import { isCuttingStage, formatDateTime } from '../../services/crmRepository';
 
 export function OrderDetailModal({
   order,
   stages,
   staffList,
+  garmentSizes = GARMENT_SIZES,
+  cuttingTables = [],
+  orders = [],
   userRole,
   onClose,
   onUpdateOrder,
   onDeleteOrder,
+  onAssignCuttingTable,
+  onReassignCuttingTable,
+  onStartCutting,
+  onPauseCutting,
+  onResumeCutting,
+  onCompleteCutting,
+  onMarkDispatched,
 }) {
   const [stageId, setStageId] = useState(order?.stageId || '');
   const [assignedStaffId, setAssignedStaffId] = useState(order?.assignedStaffId || '');
@@ -22,8 +53,11 @@ export function OrderDetailModal({
   const [attentionReason, setAttentionReason] = useState(order?.attentionReason || '');
   const [designImage, setDesignImage] = useState(order?.designImage || '');
   const [designImageName, setDesignImageName] = useState(order?.designImageName || '');
+  const [orderImages, setOrderImages] = useState(() => order?.images || []);
+  const [orderDocuments, setOrderDocuments] = useState(() => order?.documents || []);
   const [sizeGrid, setSizeGrid] = useState(() => order?.sizeGrid || { half: {}, full: {} });
   const [editingQty, setEditingQty] = useState(false);
+  const [tableModalOpen, setTableModalOpen] = useState(false);
 
   useEffect(() => {
     if (order) {
@@ -35,6 +69,14 @@ export function OrderDetailModal({
       setAttentionReason(order.attentionReason || '');
       setDesignImage(order.designImage || '');
       setDesignImageName(order.designImageName || '');
+      setOrderImages(
+        Array.isArray(order.images) && order.images.length > 0
+          ? order.images
+          : order.designImage
+          ? [{ imageId: `img-${order.id}`, label: order.designImageName || 'Design Reference', mimeType: 'image/*', url: order.designImage, uploadedAt: order.updatedAt || order.createdAt }]
+          : []
+      );
+      setOrderDocuments(Array.isArray(order.documents) ? order.documents : []);
       setSizeGrid(order.sizeGrid || { half: {}, full: {} });
       setEditingQty(false);
     }
@@ -50,6 +92,15 @@ export function OrderDetailModal({
   const nextStage = stages[currentIdx + 1];
   const assignedStaff = staffList.find((s) => s.id === assignedStaffId);
   const isAdmin = userRole === 'admin';
+  const inCuttingStage = isCuttingStage(currentStage);
+  const assignedTable = order.cuttingTableId
+    ? cuttingTables.find((t) => t.id === order.cuttingTableId)
+    : null;
+  const cuttingStatus = order.cuttingStatus || CUTTING_PROGRESS_STATUSES.PENDING;
+  const isCuttingPaused =
+    cuttingStatus === CUTTING_PROGRESS_STATUSES.PAUSED ||
+    assignedTable?.status === CUTTING_TABLE_STATUSES.PAUSED;
+  const isCuttingInProgress = cuttingStatus === CUTTING_PROGRESS_STATUSES.IN_PROGRESS;
 
   const initials = order.customerName
     .split(' ')
@@ -59,19 +110,71 @@ export function OrderDetailModal({
     .toUpperCase();
 
   const handleDesignUpload = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setDesignImage(reader.result);
-        setDesignImageName(file.name);
-      }
-    };
-    reader.readAsDataURL(file);
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    files.forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          const newImg = {
+            imageId: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            label: file.name,
+            mimeType: file.type || 'image/*',
+            url: reader.result,
+            uploadedAt: new Date().toISOString(),
+          };
+          setOrderImages((prev) => {
+            const next = [...prev, newImg];
+            if (!designImage) {
+              setDesignImage(newImg.url);
+              setDesignImageName(newImg.label);
+            }
+            return next;
+          });
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = '';
   };
 
-  const { perSize, grandTotal } = computeSizeTotals(sizeGrid);
+  const handleRemoveImage = (imageId) => {
+    setOrderImages((prev) => {
+      const next = prev.filter((img) => img.imageId !== imageId);
+      setDesignImage(next[0]?.url || '');
+      setDesignImageName(next[0]?.label || '');
+      return next;
+    });
+  };
+
+  const handlePdfUpload = (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    files.forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          const doc = {
+            documentId: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            fileName: file.name,
+            fileSize: file.size,
+            mimeType: file.type || 'application/pdf',
+            dataUrl: reader.result,
+            uploadedAt: new Date().toISOString(),
+          };
+          setOrderDocuments((prev) => [...prev, doc]);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = '';
+  };
+
+  const handleRemoveDocument = (documentId) => {
+    setOrderDocuments((prev) => prev.filter((d) => d.documentId !== documentId));
+  };
+
+  const { perSize, grandTotal } = computeSizeTotals(sizeGrid, garmentSizes);
   const resolvedTotalQty = grandTotal > 0 ? grandTotal : order.totalQty;
 
   const updateSizeCell = (sleeve, size, value) => {
@@ -93,8 +196,10 @@ export function OrderDetailModal({
       customerNote,
       attentionFlag,
       attentionReason: attentionFlag ? attentionReason : '',
-      designImage,
-      designImageName,
+      designImage: orderImages[0]?.url || designImage,
+      designImageName: orderImages[0]?.label || designImageName,
+      images: orderImages,
+      documents: orderDocuments,
       sizeGrid,
       totalQty: resolvedTotalQty,
     });
@@ -102,11 +207,13 @@ export function OrderDetailModal({
   };
 
   return (
-    <Modal
-      open={Boolean(order)}
-      onClose={onClose}
-      title={order.id}
-      size="lg"
+    <>
+      <Modal
+        open={Boolean(order)}
+        onClose={onClose}
+        title={`${order.customerName} — Order No. ${order.id}`}
+        size="lg"
+        variant="drawer"
       footer={
         <>
           {isAdmin && (
@@ -162,26 +269,89 @@ export function OrderDetailModal({
                 <Badge tone="neutral">Due {order.dueDate}</Badge>
               </div>
               <h2 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: 'var(--color-ink-primary)' }}>
-                {order.title}
+                {order.customerName}
               </h2>
-              <div style={{ fontSize: 13, color: 'var(--color-ink-muted)', marginTop: 2 }}>
-                {order.customerName} · Entered {order.createdAt}
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--color-ink-secondary)', marginTop: 2 }}>
+                Order No. {order.id}
+                {order.billNo ? ` · Bill ${order.billNo}` : ''} · {order.title}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--color-ink-muted)', marginTop: 2 }}>
+                Entered {order.createdAt}
               </div>
             </div>
           </div>
         </div>
 
         {/* Next step callout */}
-        <div className="od-next-banner">
-          {nextStage ? (
-            <span>
-              <strong>Current:</strong> {currentStage?.name} · <strong>Next step:</strong> move to{' '}
-              {nextStage.name}.
-            </span>
+        <div
+          className="od-next-banner"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+          }}
+        >
+          {inCuttingStage && !assignedTable ? (
+            <>
+              <span>
+                <strong>Next step:</strong> assign a cutting table. Cutting cannot start until a table is assigned.
+              </span>
+              {onAssignCuttingTable && (
+                <Button variant="primary" size="sm" onClick={() => setTableModalOpen(true)}>
+                  <Scissors size={13} />
+                  <span>Assign Table</span>
+                </Button>
+              )}
+            </>
+          ) : nextStage ? (
+            <>
+              <span>
+                <strong>Current:</strong> {currentStage?.name} · <strong>Next step:</strong> move to{' '}
+                {nextStage.name}.
+              </span>
+              <Button
+                variant="success"
+                size="sm"
+                onClick={() => {
+                  if (inCuttingStage && assignedTable && onCompleteCutting) {
+                    onCompleteCutting(order.id);
+                    setStageId(nextStage.id);
+                  } else {
+                    setStageId(nextStage.id);
+                    onUpdateOrder?.(order.id, { stageId: nextStage.id });
+                  }
+                }}
+              >
+                <Check size={14} />
+                <span>Approve &amp; Move to {nextStage.name}</span>
+              </Button>
+            </>
           ) : (
-            <span>
-              <strong>Final stage reached:</strong> {currentStage?.name}. Ready for completion.
-            </span>
+            <>
+              <span>
+                <strong>Final stage reached:</strong> {currentStage?.name}. Ready for dispatch.
+              </span>
+              {!order.dispatchedAt && onMarkDispatched && (
+                <Button
+                  variant="success"
+                  size="sm"
+                  onClick={() => {
+                    onMarkDispatched(order.id, {
+                      images: orderImages,
+                      documents: orderDocuments,
+                      designImage: orderImages[0]?.url || designImage,
+                      designImageName: orderImages[0]?.label || designImageName,
+                    });
+                    onClose?.();
+                  }}
+                >
+                  <Check size={14} />
+                  <span>Mark as Dispatched</span>
+                </Button>
+              )}
+            </>
           )}
         </div>
 
@@ -192,10 +362,8 @@ export function OrderDetailModal({
               const isDone = idx < currentIdx;
               const isCurrent = idx === currentIdx;
               return (
-                <button
+                <div
                   key={s.id}
-                  type="button"
-                  onClick={() => setStageId(s.id)}
                   className={`od-step ${
                     isDone ? 'od-step--done' : isCurrent ? 'od-step--current' : ''
                   }`}
@@ -213,25 +381,118 @@ export function OrderDetailModal({
                   <span className="od-step__status">
                     {isDone ? 'Done' : isCurrent ? 'In Progress' : 'Waiting'}
                   </span>
-                </button>
+                </div>
               );
             })}
           </div>
         </div>
 
+        {/* Cutting Table Allocation Panel */}
+        {(inCuttingStage || assignedTable) && (
+          <div
+            style={{
+              padding: '14px 16px',
+              borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--color-blue-border)',
+              backgroundColor: 'var(--color-blue-tint)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Scissors size={16} color="var(--color-blue-primary)" />
+                <strong style={{ fontSize: 14, color: 'var(--color-ink-primary)' }}>
+                  Cutting Table Allocation
+                </strong>
+              </div>
+              {assignedTable ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Badge tone={getTableStatusTone(assignedTable.status, assignedTable.isActive)}>
+                    {assignedTable.name} · {assignedTable.status}
+                  </Badge>
+                  <Badge tone="neutral">{cuttingStatus}</Badge>
+                </div>
+              ) : (
+                <Badge tone="warning">Unassigned · In Collection Line</Badge>
+              )}
+            </div>
+
+            {assignedTable ? (
+              <>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, fontSize: 12.5, color: 'var(--color-ink-secondary)' }}>
+                  <span>
+                    Assigned: <strong>{formatDateTime(assignedTable.assignedAt || order.cuttingAssignedAt)}</strong>
+                  </span>
+                  {(assignedTable.startedAt || order.cuttingStartedAt) && (
+                    <span>
+                      Started: <strong>{formatDateTime(assignedTable.startedAt || order.cuttingStartedAt)}</strong>
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {!isCuttingInProgress && !isCuttingPaused && onStartCutting && (
+                    <Button variant="primary" size="sm" onClick={() => onStartCutting(order.id)}>
+                      <Play size={13} />
+                      <span>Start Cutting</span>
+                    </Button>
+                  )}
+                  {isCuttingInProgress && !isCuttingPaused && onPauseCutting && (
+                    <Button variant="secondary" size="sm" onClick={() => onPauseCutting(order.id)}>
+                      <Pause size={13} />
+                      <span>Pause Cutting</span>
+                    </Button>
+                  )}
+                  {isCuttingPaused && onResumeCutting && (
+                    <Button variant="primary" size="sm" onClick={() => onResumeCutting(order.id)}>
+                      <Play size={13} />
+                      <span>Resume Cutting</span>
+                    </Button>
+                  )}
+                  {(isCuttingInProgress || isCuttingPaused) && onCompleteCutting && (
+                    <Button variant="dark" size="sm" onClick={() => onCompleteCutting(order.id)}>
+                      <CheckCircle2 size={13} />
+                      <span>Complete Cutting</span>
+                    </Button>
+                  )}
+                  {onReassignCuttingTable && (
+                    <Button variant="secondary" size="sm" onClick={() => setTableModalOpen(true)}>
+                      <ArrowLeftRight size={13} />
+                      <span>Reassign Table</span>
+                    </Button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 13, color: 'var(--color-ink-secondary)' }}>
+                  This order is in the Cutting stage and waiting in the Collection Line.
+                </span>
+                {onAssignCuttingTable && (
+                  <Button variant="primary" size="sm" onClick={() => setTableModalOpen(true)}>
+                    <Scissors size={13} />
+                    <span>Assign Cutting Table</span>
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* 3-Column Spec Summary Card */}
         <div className="od-specs-card">
-          <div>
-            <div className="od-spec__label">Order / Bill No</div>
-            <div className="od-spec__value">
-              {order.id} · {order.billNo || '—'}
-            </div>
-            <div className="od-spec__sub">Placed by {order.orderPlacedBy || order.customerName}</div>
-          </div>
           <div>
             <div className="od-spec__label">Party Name</div>
             <div className="od-spec__value">{order.customerName}</div>
             <div className="od-spec__sub">Party Booked: {order.partyBookingDate || order.createdAt}</div>
+          </div>
+          <div>
+            <div className="od-spec__label">Order / Bill No</div>
+            <div className="od-spec__value">
+              Order No. {order.id} · {order.billNo || '—'}
+            </div>
+            <div className="od-spec__sub">Placed by {order.orderPlacedBy || order.customerName}</div>
           </div>
           <div>
             <div className="od-spec__label">Product Type</div>
@@ -246,12 +507,12 @@ export function OrderDetailModal({
           <div>
             <div className="od-spec__label">Cutting Master</div>
             <div className="od-spec__value">{order.cuttingMaster || '—'}</div>
-            <div className="od-spec__sub">Delivery: {order.dueDate}</div>
+            <div className="od-spec__sub">Factory Floor</div>
           </div>
           <div>
-            <div className="od-spec__label">Floor Lead</div>
-            <div className="od-spec__value">{assignedStaff?.name || 'Unassigned'}</div>
-            <div className="od-spec__sub">{assignedStaff?.department || 'Factory Floor'}</div>
+            <div className="od-spec__label">Delivery Date</div>
+            <div className="od-spec__value">{order.dueDate}</div>
+            <div className="od-spec__sub">{order.priority} Priority</div>
           </div>
         </div>
 
@@ -291,7 +552,7 @@ export function OrderDetailModal({
               <thead>
                 <tr>
                   <th className="size-matrix__row-label">Size</th>
-                  {GARMENT_SIZES.map((sz) => (
+                  {garmentSizes.map((sz) => (
                     <th key={sz}>{sz}</th>
                   ))}
                   <th>Total</th>
@@ -300,7 +561,7 @@ export function OrderDetailModal({
               <tbody>
                 <tr>
                   <td className="size-matrix__row-label">HALF</td>
-                  {GARMENT_SIZES.map((sz) => (
+                  {garmentSizes.map((sz) => (
                     <td key={sz}>
                       {editingQty ? (
                         <input
@@ -318,12 +579,12 @@ export function OrderDetailModal({
                     </td>
                   ))}
                   <td style={{ fontWeight: 600 }}>
-                    {GARMENT_SIZES.reduce((s, sz) => s + (Number(sizeGrid.half?.[sz]) || 0), 0)}
+                    {garmentSizes.reduce((s, sz) => s + (Number(sizeGrid.half?.[sz]) || 0), 0)}
                   </td>
                 </tr>
                 <tr>
                   <td className="size-matrix__row-label">FULL</td>
-                  {GARMENT_SIZES.map((sz) => (
+                  {garmentSizes.map((sz) => (
                     <td key={sz}>
                       {editingQty ? (
                         <input
@@ -341,12 +602,12 @@ export function OrderDetailModal({
                     </td>
                   ))}
                   <td style={{ fontWeight: 600 }}>
-                    {GARMENT_SIZES.reduce((s, sz) => s + (Number(sizeGrid.full?.[sz]) || 0), 0)}
+                    {garmentSizes.reduce((s, sz) => s + (Number(sizeGrid.full?.[sz]) || 0), 0)}
                   </td>
                 </tr>
                 <tr className="size-matrix__total-row">
                   <td className="size-matrix__row-label">Total</td>
-                  {GARMENT_SIZES.map((sz) => (
+                  {garmentSizes.map((sz) => (
                     <td key={sz}>{perSize[sz] || ''}</td>
                   ))}
                   <td className="size-matrix__grand">{grandTotal}</td>
@@ -356,67 +617,63 @@ export function OrderDetailModal({
           </div>
         </div>
 
-        {/* Optional Design Reference Image */}
-        <div className="ui-field">
-          <span className="ui-field__label">Design Reference Image (optional)</span>
-          {designImage ? (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                padding: 10,
-                borderRadius: 12,
-                border: '1px solid var(--color-blue-border)',
-                backgroundColor: 'var(--color-blue-tint)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-                <img
-                  src={designImage}
-                  alt="Order design"
-                  style={{
-                    width: 64,
-                    height: 64,
-                    borderRadius: 10,
-                    objectFit: 'cover',
-                    border: '1px solid var(--color-border)',
-                    background: '#fff',
-                  }}
-                />
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-ink-primary)' }}>
-                    {designImageName || 'Design reference'}
-                  </div>
-                  <label
-                    htmlFor="od-design-upload"
-                    style={{ fontSize: 12, color: 'var(--color-blue-primary)', fontWeight: 600, cursor: 'pointer' }}
+        {/* Images & PDF Documents */}
+        <div className="form-grid-2">
+          <div className="ui-field">
+            <span className="ui-field__label">Order Images ({orderImages.length})</span>
+            {orderImages.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 6 }}>
+                {orderImages.map((img) => (
+                  <div
+                    key={img.imageId || img.label}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: 8,
+                      borderRadius: 10,
+                      border: '1px solid var(--color-border)',
+                      backgroundColor: 'var(--color-bg-surface)',
+                    }}
                   >
-                    Replace image
-                    <input
-                      id="od-design-upload"
-                      type="file"
-                      accept="image/*"
-                      className="sr-only"
-                      onChange={handleDesignUpload}
-                    />
-                  </label>
-                </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      <img
+                        src={img.url}
+                        alt={img.label}
+                        style={{
+                          width: 40,
+                          height: 40,
+                          borderRadius: 8,
+                          objectFit: 'cover',
+                          border: '1px solid var(--color-border)',
+                        }}
+                      />
+                      <span
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 600,
+                          color: 'var(--color-ink-primary)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {img.label}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="ui-icon-btn"
+                      onClick={() => handleRemoveImage(img.imageId)}
+                      aria-label={`Remove ${img.label}`}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                ))}
               </div>
-              <button
-                type="button"
-                className="ui-icon-btn"
-                onClick={() => {
-                  setDesignImage('');
-                  setDesignImageName('');
-                }}
-                aria-label="Remove design image"
-              >
-                <X size={16} />
-              </button>
-            </div>
-          ) : (
+            )}
             <label
               htmlFor="od-design-upload"
               style={{
@@ -424,27 +681,117 @@ export function OrderDetailModal({
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 8,
-                padding: '12px 14px',
+                padding: '10px 12px',
                 borderRadius: 12,
                 border: '1.5px dashed var(--color-border-strong)',
                 backgroundColor: 'var(--color-bg-muted)',
                 color: 'var(--color-ink-secondary)',
-                fontSize: 13,
+                fontSize: 12.5,
                 fontWeight: 500,
                 cursor: 'pointer',
               }}
             >
-              <Upload size={15} color="var(--color-blue-primary)" />
-              <span>Upload client design image (optional)</span>
+              <Upload size={14} color="var(--color-blue-primary)" />
+              <span>Upload images</span>
               <input
                 id="od-design-upload"
                 type="file"
                 accept="image/*"
+                multiple
                 className="sr-only"
                 onChange={handleDesignUpload}
               />
             </label>
-          )}
+          </div>
+
+          <div className="ui-field">
+            <span className="ui-field__label">PDF Documents ({orderDocuments.length})</span>
+            {orderDocuments.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 6 }}>
+                {orderDocuments.map((doc) => {
+                  const name = typeof doc === 'string' ? doc : doc.fileName;
+                  const key = typeof doc === 'string' ? doc : doc.documentId;
+                  const url = typeof doc === 'string' ? null : doc.dataUrl;
+                  return (
+                    <div
+                      key={key}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        border: '1px solid var(--color-border)',
+                        backgroundColor: 'var(--color-bg-surface)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <FileText size={15} color="var(--color-blue-primary)" />
+                        {url ? (
+                          <a
+                            href={url}
+                            download={name}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{
+                              fontSize: 12.5,
+                              fontWeight: 600,
+                              color: 'var(--color-blue-primary)',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              textDecoration: 'none',
+                            }}
+                          >
+                            {name}
+                          </a>
+                        ) : (
+                          <span style={{ fontSize: 12.5, fontWeight: 600 }}>{name}</span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="ui-icon-btn"
+                        onClick={() => handleRemoveDocument(key)}
+                        aria-label={`Remove ${name}`}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <label
+              htmlFor="od-pdf-upload"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                padding: '10px 12px',
+                borderRadius: 12,
+                border: '1.5px dashed var(--color-border-strong)',
+                backgroundColor: 'var(--color-bg-muted)',
+                color: 'var(--color-ink-secondary)',
+                fontSize: 12.5,
+                fontWeight: 500,
+                cursor: 'pointer',
+              }}
+            >
+              <FileText size={14} color="var(--color-blue-primary)" />
+              <span>Upload PDF documents</span>
+              <input
+                id="od-pdf-upload"
+                type="file"
+                accept="application/pdf,.pdf"
+                multiple
+                className="sr-only"
+                onChange={handlePdfUpload}
+              />
+            </label>
+          </div>
         </div>
 
         {/* Floor Controls & Notes */}
@@ -515,48 +862,37 @@ export function OrderDetailModal({
           </div>
         </div>
 
-        {attentionFlag && (
-          <div className="ui-field">
-            <label className="ui-field__label" htmlFor="order-attention-reason">
-              Attention Reason
-            </label>
-            <input
-              id="order-attention-reason"
-              className="ui-input ui-input--sm"
-              value={attentionReason}
-              onChange={(e) => setAttentionReason(e.target.value)}
-              placeholder="Describe blocker or urgent requirement..."
-            />
-          </div>
-        )}
-
-        <div className="form-grid-2">
-          <div className="ui-field">
-            <label className="ui-field__label" htmlFor="order-internal-notes">
-              Internal Factory Notes (Staff & Admin only)
-            </label>
-            <textarea
-              id="order-internal-notes"
-              className="ui-input ui-textarea"
-              value={internalNotes}
-              onChange={(e) => setInternalNotes(e.target.value)}
-              placeholder="Floor instructions, QC checks..."
-            />
-          </div>
-          <div className="ui-field">
-            <label className="ui-field__label" htmlFor="order-customer-note">
-              Customer-Visible Progress Note
-            </label>
-            <textarea
-              id="order-customer-note"
-              className="ui-input ui-textarea"
-              value={customerNote}
-              onChange={(e) => setCustomerNote(e.target.value)}
-              placeholder="Visible to customer in their portal..."
-            />
-          </div>
+        <div className="ui-field">
+          <label className="ui-field__label" htmlFor="order-customer-note">
+            Customer-Visible Progress Note
+          </label>
+          <textarea
+            id="order-customer-note"
+            className="ui-input ui-textarea"
+            value={customerNote}
+            onChange={(e) => setCustomerNote(e.target.value)}
+            placeholder="Visible to customer in their portal..."
+          />
         </div>
       </div>
     </Modal>
+
+    <AssignCuttingTableModal
+      open={tableModalOpen}
+      order={order}
+      cuttingTables={cuttingTables}
+      orders={orders}
+      isReassign={Boolean(assignedTable)}
+      onClose={() => setTableModalOpen(false)}
+      onConfirm={(orderId, tableId) => {
+        if (assignedTable) {
+          onReassignCuttingTable?.(orderId, tableId);
+        } else {
+          onAssignCuttingTable?.(orderId, tableId);
+        }
+        setTableModalOpen(false);
+      }}
+    />
+  </>
   );
 }

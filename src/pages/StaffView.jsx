@@ -102,7 +102,7 @@ export function StaffView({
                                 style={{ cursor: 'pointer' }}
                                 title={`${ord.title} (${stg?.name || ''})`}
                               >
-                                {ord.id} · {stg?.name}
+                                {ord.customerName} · Order No. {ord.id} · {stg?.name}
                               </button>
                             );
                           })}
