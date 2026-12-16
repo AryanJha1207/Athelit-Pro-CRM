@@ -111,6 +111,17 @@
   background-color: #fee2e2;
 }
 
+.ui-btn--success {
+  background-color: #16a34a;
+  color: #ffffff;
+  border-color: #16a34a;
+}
+
+.ui-btn--success:hover:not(:disabled) {
+  background-color: #15803d;
+  border-color: #15803d;
+}
+
 /* Inputs & Form Fields */
 .ui-field {
   display: flex;
@@ -397,6 +408,17 @@
   }
 }
 
+@keyframes drawerSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 .ui-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -426,6 +448,29 @@
 
 .ui-modal--lg {
   max-width: 720px;
+}
+
+.ui-modal-backdrop--drawer {
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+}
+
+.ui-drawer {
+  width: 100%;
+  max-width: 660px;
+  height: 100vh;
+  max-height: 100vh;
+  border-radius: var(--radius-xl) 0 0 var(--radius-xl);
+  border-right: none;
+  animation: drawerSlideIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (max-width: 640px) {
+  .ui-drawer {
+    max-width: 100%;
+    border-radius: 0;
+  }
 }
 
 .ui-modal__header {

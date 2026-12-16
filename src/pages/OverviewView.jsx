@@ -11,7 +11,7 @@ import {
   Layers,
 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
-import { getTimeGreeting, addDaysFromTodayISO } from '../services/crmRepository';
+import { getTimeGreeting, addDaysFromTodayISO, matchesOrderSearch } from '../services/crmRepository';
 
 const STAGE_BLUES = [
   '#0b162c',
@@ -69,15 +69,7 @@ export function OverviewView({
   const firstStageId = stages[0]?.id;
   const packagingStage = stages.find((s) => s.name.toLowerCase().includes('pack'));
 
-  const filteredOrders = orders.filter((o) => {
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      o.id.toLowerCase().includes(q) ||
-      o.title.toLowerCase().includes(q) ||
-      o.customerName.toLowerCase().includes(q)
-    );
-  });
+  const filteredOrders = orders.filter((o) => matchesOrderSearch(o, searchQuery, customers));
 
   const activeOrders = filteredOrders.filter((o) => o.stageId !== lastStageId);
   const dispatchedOrders = filteredOrders.filter((o) => o.stageId === lastStageId);
@@ -303,10 +295,10 @@ export function OverviewView({
                       <span className="ov-avatar-tile">{init}</span>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--color-ink-primary)' }}>
-                          {order.title}
+                          {order.customerName}
                         </div>
                         <div style={{ fontSize: 12, color: 'var(--color-ink-muted)' }}>
-                          {order.id} · {order.customerName}
+                          Order No. {order.id} · {order.title}
                         </div>
                       </div>
                     </div>
@@ -348,10 +340,10 @@ export function OverviewView({
                     <RingProgress percent={pct} color={ringColor} />
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--color-ink-primary)' }}>
-                        {order.title}
+                        {order.customerName}
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--color-ink-muted)' }}>
-                        {order.id} · {stg?.name}
+                        Order No. {order.id} · {order.title} · {stg?.name}
                       </div>
                     </div>
                   </div>
@@ -513,7 +505,7 @@ export function OverviewView({
                         className="ov-section-link"
                         onClick={() => onSelectOrder(linkedOrder)}
                       >
-                        View {linkedOrder.id}
+                        View {linkedOrder.customerName} ({linkedOrder.id})
                       </button>
                     )}
                     <span style={{ fontSize: 11.5, color: 'var(--color-ink-muted)' }}>{timeStr}</span>

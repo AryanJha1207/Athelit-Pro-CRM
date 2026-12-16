@@ -31,6 +31,7 @@ export function NewOrderView({
   customers,
   staffList,
   stages,
+  garmentSizes = GARMENT_SIZES,
   onCreateOrder,
   onCancel,
 }) {
@@ -55,10 +56,14 @@ export function NewOrderView({
   const [dueDate, setDueDate] = useState(addDaysISO(7));
   const [markUrgent, setMarkUrgent] = useState(false);
 
-  const [productType, setProductType] = useState('T-shirt');
+  const [selectedTypes, setSelectedTypes] = useState(['T-shirt']);
   const [orderTitle, setOrderTitle] = useState('');
-  const [assignedStaffId, setAssignedStaffId] = useState(staffList[0]?.id || '');
-  const [sizeGrid, setSizeGrid] = useState({ half: {}, full: {} });
+  const [sizeGridsByType, setSizeGridsByType] = useState({
+    'T-shirt': { half: {}, full: {} },
+    Tracks: { half: {}, full: {} },
+    Shorts: { half: {}, full: {} },
+    Jacket: { half: {}, full: {} },
+  });
   const [designImage, setDesignImage] = useState('');
   const [designImageName, setDesignImageName] = useState('');
   const [internalNotes, setInternalNotes] = useState('');
@@ -68,7 +73,35 @@ export function NewOrderView({
   const resolvedPartyName =
     customerMode === 'existing' ? selectedExisting?.name || '' : newCustomerName.trim();
 
-  const { perSize, grandTotal } = computeSizeTotals(sizeGrid);
+  const garmentBreakdowns = selectedTypes.map((type) => {
+    const grid = sizeGridsByType[type] || { half: {}, full: {} };
+    const totals = computeSizeTotals(grid, garmentSizes);
+    return { productType: type, sizeGrid: grid, ...totals };
+  });
+
+  const grandTotal = garmentBreakdowns.reduce((sum, g) => sum + g.grandTotal, 0);
+
+  const combinedSizeGrid = { half: {}, full: {} };
+  garmentSizes.forEach((sz) => {
+    combinedSizeGrid.half[sz] = garmentBreakdowns.reduce(
+      (sum, g) => sum + (Number(g.sizeGrid.half?.[sz]) || 0),
+      0
+    );
+    combinedSizeGrid.full[sz] = garmentBreakdowns.reduce(
+      (sum, g) => sum + (Number(g.sizeGrid.full?.[sz]) || 0),
+      0
+    );
+  });
+
+  const toggleProductType = (type) => {
+    setSelectedTypes((prev) => {
+      if (prev.includes(type)) {
+        if (prev.length === 1) return prev; // keep at least one selected
+        return prev.filter((t) => t !== type);
+      }
+      return [...prev, type];
+    });
+  };
 
   let autoPriority = 'Normal';
   if (dueDate) {
@@ -85,13 +118,16 @@ export function NewOrderView({
     }
   };
 
-  const handleSizeChange = (rowKey, size, val) => {
+  const handleSizeChange = (type, rowKey, size, val) => {
     const num = val === '' ? '' : Math.max(0, parseInt(val, 10) || 0);
-    setSizeGrid((prev) => ({
+    setSizeGridsByType((prev) => ({
       ...prev,
-      [rowKey]: {
-        ...prev[rowKey],
-        [size]: num,
+      [type]: {
+        ...(prev[type] || { half: {}, full: {} }),
+        [rowKey]: {
+          ...((prev[type] && prev[type][rowKey]) || {}),
+          [size]: num,
+        },
       },
     }));
   };
@@ -107,9 +143,14 @@ export function NewOrderView({
     setFactoryBookingDate(addDaysISO(0));
     setDueDate(addDaysISO(7));
     setMarkUrgent(false);
-    setProductType('T-shirt');
+    setSelectedTypes(['T-shirt']);
     setOrderTitle('');
-    setSizeGrid({ half: {}, full: {} });
+    setSizeGridsByType({
+      'T-shirt': { half: {}, full: {} },
+      Tracks: { half: {}, full: {} },
+      Shorts: { half: {}, full: {} },
+      Jacket: { half: {}, full: {} },
+    });
     setDesignImage('');
     setDesignImageName('');
     setInternalNotes('');
@@ -131,8 +172,13 @@ export function NewOrderView({
 
   const handleSubmit = (e) => {
     e?.preventDefault();
-    if (!orderNumber.trim() || !billNo.trim()) {
+    const cleanOrdNo = orderNumber.trim().toUpperCase();
+    if (!cleanOrdNo || !billNo.trim()) {
       setError('Order number and Bill no are required.');
+      return;
+    }
+    if (orders.some((o) => o.id.toUpperCase() === cleanOrdNo)) {
+      setError(`Order number ${cleanOrdNo} already exists. Please use a unique order number.`);
       return;
     }
     if (!resolvedPartyName) {
@@ -148,23 +194,41 @@ export function NewOrderView({
       return;
     }
 
-    const skuPrefix =
-      productType === 'T-shirt'
-        ? 'AP-TSH'
-        : productType === 'Tracks'
-        ? 'AP-TRK'
-        : productType === 'Shorts'
-        ? 'AP-SHT'
-        : 'AP-JKT';
+    const productSummaryLabel = selectedTypes.join(' + ');
+    const cleanTitle = orderTitle.trim() || `${resolvedPartyName} ${productSummaryLabel}`;
 
-    const cleanTitle = orderTitle.trim() || `${resolvedPartyName} ${productType}`;
+    const items = garmentBreakdowns
+      .filter((g) => g.grandTotal > 0)
+      .map((g, i) => {
+        const prefix =
+          g.productType === 'T-shirt'
+            ? 'AP-TSH'
+            : g.productType === 'Tracks'
+            ? 'AP-TRK'
+            : g.productType === 'Shorts'
+            ? 'AP-SHT'
+            : 'AP-JKT';
+        return {
+          sku: `${prefix}-0${i + 1}`,
+          name: g.productType,
+          productType: g.productType,
+          qty: g.grandTotal,
+          sizeGrid: g.sizeGrid,
+        };
+      });
 
     setError('');
     onCreateOrder({
       id: orderNumber.trim().toUpperCase(),
       billNo: billNo.trim().toUpperCase(),
       title: cleanTitle,
-      productType,
+      productType: productSummaryLabel,
+      productTypes: selectedTypes,
+      garmentItems: garmentBreakdowns.map((g) => ({
+        productType: g.productType,
+        sizeGrid: g.sizeGrid,
+        qty: g.grandTotal,
+      })),
       customerId: customerMode === 'existing' ? customerId : `cust-new-${Date.now()}`,
       customerName: resolvedPartyName,
       designer: designer.trim() || 'Priya Sharma',
@@ -173,12 +237,11 @@ export function NewOrderView({
       partyBookingDate,
       factoryBookingDate,
       dueDate,
-      sizeGrid,
-      items: [{ sku: `${skuPrefix}-01`, name: `${productType} (${cleanTitle})`, qty: grandTotal }],
+      sizeGrid: combinedSizeGrid,
+      items,
       totalQty: grandTotal,
       stageId: stages[0]?.id || 'stg-order-placed',
       priority: finalPriority,
-      assignedStaffId,
       designImage,
       designImageName,
       internalNotes: internalNotes.trim(),
@@ -245,6 +308,14 @@ export function NewOrderView({
             }
           >
             <div className="crm-stack" style={{ gap: 14 }}>
+              <Input
+                id="no-order-title"
+                label="Order Title"
+                placeholder="e.g. Matchday Sublimated Kit (T-shirt, Shorts & Tracks)"
+                value={orderTitle}
+                onChange={(e) => setOrderTitle(e.target.value)}
+              />
+
               <div className="form-grid-2">
                 <Input
                   id="no-order-no"
@@ -388,21 +459,21 @@ export function NewOrderView({
             </div>
           </Card>
 
-          {/* Card 2: Product Type & Size Breakdown */}
+          {/* Card 2: Product Types & Size Breakdown */}
           <Card title="Product & Size Breakdown">
             <div className="crm-stack" style={{ gap: 16 }}>
               <div className="ui-field">
-                <span className="ui-field__label">Product Type</span>
+                <span className="ui-field__label">Product Types (select one or more)</span>
                 <div className="no-type-grid-4">
                   {PRODUCT_TYPES.map((type) => {
-                    const active = productType === type;
+                    const active = selectedTypes.includes(type);
                     return (
                       <button
                         key={type}
                         type="button"
                         className={`no-type-card ${active ? 'no-type-card--active' : ''}`}
                         style={{ alignItems: 'center', padding: '12px 14px' }}
-                        onClick={() => setProductType(type)}
+                        onClick={() => toggleProductType(type)}
                       >
                         <span className="no-type-card__icon" style={{ width: 30, height: 30 }}>
                           <ProductTypeIcon type={type} size={16} />
@@ -416,95 +487,78 @@ export function NewOrderView({
                 </div>
               </div>
 
-              <div className="form-grid-2">
-                <Input
-                  id="no-order-title"
-                  label="Order Style / Title"
-                  placeholder={`e.g. Matchday Sublimated ${productType}`}
-                  value={orderTitle}
-                  onChange={(e) => setOrderTitle(e.target.value)}
-                />
-                <div className="ui-field">
-                  <label className="ui-field__label" htmlFor="no-staff">
-                    Floor Lead
-                  </label>
-                  <select
-                    id="no-staff"
-                    className="ui-input ui-select"
-                    value={assignedStaffId}
-                    onChange={(e) => setAssignedStaffId(e.target.value)}
-                  >
-                    {staffList.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.department})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Exact Size Matrix 46 -> 18 */}
-              <div className="ui-field">
-                <span className="ui-field__label">Size Sheet (46 – 18)</span>
-                <div className="size-matrix-wrap">
-                  <table className="size-matrix">
-                    <thead>
-                      <tr>
-                        <th className="size-matrix__row-label">Size</th>
-                        {GARMENT_SIZES.map((sz) => (
-                          <th key={sz}>{sz}</th>
-                        ))}
-                        <th>Total</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td className="size-matrix__row-label">HALF</td>
-                        {GARMENT_SIZES.map((sz) => (
-                          <td key={sz}>
-                            <input
-                              type="number"
-                              min="0"
-                              className="size-matrix__input"
-                              value={sizeGrid.half[sz] ?? ''}
-                              onChange={(e) => handleSizeChange('half', sz, e.target.value)}
-                              aria-label={`Half size ${sz}`}
-                            />
+              {/* Dedicated Size Matrix (46 -> 18) for each selected garment type */}
+              {garmentBreakdowns.map((garment) => (
+                <div key={garment.productType} className="ui-field">
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                    <span className="ui-field__label" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <ProductTypeIcon type={garment.productType} size={14} />
+                      <span>{garment.productType} · Size Sheet</span>
+                    </span>
+                    <Badge tone={garment.grandTotal > 0 ? 'blue' : 'neutral'}>
+                      {garment.grandTotal} pcs
+                    </Badge>
+                  </div>
+                  <div className="size-matrix-wrap">
+                    <table className="size-matrix">
+                      <thead>
+                        <tr>
+                          <th className="size-matrix__row-label">Size</th>
+                          {garmentSizes.map((sz) => (
+                            <th key={sz}>{sz}</th>
+                          ))}
+                          <th>Total</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td className="size-matrix__row-label">HALF</td>
+                          {garmentSizes.map((sz) => (
+                            <td key={sz}>
+                              <input
+                                type="number"
+                                min="0"
+                                className="size-matrix__input"
+                                value={garment.sizeGrid.half[sz] ?? ''}
+                                onChange={(e) => handleSizeChange(garment.productType, 'half', sz, e.target.value)}
+                                aria-label={`${garment.productType} half size ${sz}`}
+                              />
+                            </td>
+                          ))}
+                          <td style={{ fontWeight: 600 }}>
+                            {garmentSizes.reduce((s, sz) => s + (Number(garment.sizeGrid.half[sz]) || 0), 0)}
                           </td>
-                        ))}
-                        <td style={{ fontWeight: 600 }}>
-                          {GARMENT_SIZES.reduce((s, sz) => s + (Number(sizeGrid.half[sz]) || 0), 0)}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="size-matrix__row-label">FULL</td>
-                        {GARMENT_SIZES.map((sz) => (
-                          <td key={sz}>
-                            <input
-                              type="number"
-                              min="0"
-                              className="size-matrix__input"
-                              value={sizeGrid.full[sz] ?? ''}
-                              onChange={(e) => handleSizeChange('full', sz, e.target.value)}
-                              aria-label={`Full size ${sz}`}
-                            />
+                        </tr>
+                        <tr>
+                          <td className="size-matrix__row-label">FULL</td>
+                          {garmentSizes.map((sz) => (
+                            <td key={sz}>
+                              <input
+                                type="number"
+                                min="0"
+                                className="size-matrix__input"
+                                value={garment.sizeGrid.full[sz] ?? ''}
+                                onChange={(e) => handleSizeChange(garment.productType, 'full', sz, e.target.value)}
+                                aria-label={`${garment.productType} full size ${sz}`}
+                              />
+                            </td>
+                          ))}
+                          <td style={{ fontWeight: 600 }}>
+                            {garmentSizes.reduce((s, sz) => s + (Number(garment.sizeGrid.full[sz]) || 0), 0)}
                           </td>
-                        ))}
-                        <td style={{ fontWeight: 600 }}>
-                          {GARMENT_SIZES.reduce((s, sz) => s + (Number(sizeGrid.full[sz]) || 0), 0)}
-                        </td>
-                      </tr>
-                      <tr className="size-matrix__total-row">
-                        <td className="size-matrix__row-label">Total</td>
-                        {GARMENT_SIZES.map((sz) => (
-                          <td key={sz}>{perSize[sz] || ''}</td>
-                        ))}
-                        <td className="size-matrix__grand">{grandTotal}</td>
-                      </tr>
-                    </tbody>
-                  </table>
+                        </tr>
+                        <tr className="size-matrix__total-row">
+                          <td className="size-matrix__row-label">Total</td>
+                          {garmentSizes.map((sz) => (
+                            <td key={sz}>{garment.perSize[sz] || ''}</td>
+                          ))}
+                          <td className="size-matrix__grand">{garment.grandTotal}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-              </div>
+              ))}
 
               {/* Optional Design Image Upload */}
               <div className="ui-field">
@@ -652,12 +706,17 @@ export function NewOrderView({
               <div className="os-cust-rows">
                 <span>Party Name</span>
                 <strong>{resolvedPartyName || 'Not entered'}</strong>
-                <span>Product</span>
-                <div>
-                  <Badge tone="blue">
-                    <ProductTypeIcon type={productType} size={12} />
-                    <span>{productType}</span>
-                  </Badge>
+                <span>Products</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {garmentBreakdowns.map((g) => (
+                    <Badge key={g.productType} tone="blue">
+                      <ProductTypeIcon type={g.productType} size={12} />
+                      <span>
+                        {g.productType}
+                        {g.grandTotal > 0 ? ` (${g.grandTotal})` : ''}
+                      </span>
+                    </Badge>
+                  ))}
                 </div>
                 <span>Placed By</span>
                 <strong>{orderPlacedBy || '—'}</strong>
@@ -670,7 +729,7 @@ export function NewOrderView({
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   />
                 ) : (
-                  <ProductTypeIcon type={productType} size={26} />
+                  <ProductTypeIcon type={selectedTypes[0] || 'T-shirt'} size={26} />
                 )}
               </div>
             </div>
