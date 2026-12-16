@@ -7,7 +7,6 @@ import {
   UserCheck,
   BarChart3,
   Settings,
-  PackageCheck,
   GitBranch,
   Scissors,
   Layers,
@@ -35,7 +34,6 @@ import { StaffView } from './pages/StaffView';
 import { ReportsView } from './pages/ReportsView';
 import { SettingsView } from './pages/SettingsView';
 import { WorkflowStagesView } from './pages/WorkflowStagesView';
-import { CustomerPortalView } from './pages/CustomerPortalView';
 import { NewOrderView } from './pages/NewOrderView';
 import { OrderDetailModal } from './components/orders/OrderDetailModal';
 
@@ -130,7 +128,7 @@ export function App() {
     setUser(loggedInUser);
     setSearchQuery('');
     setSelectedOrderId(null);
-    setActivePage(loggedInUser.role === 'customer' ? 'portal-orders' : 'overview');
+    setActivePage('overview');
   };
 
   const handleLogout = () => {
@@ -867,18 +865,7 @@ export function App() {
   };
 
   if (!user) {
-    return <LoginPage onLogin={handleLogin} customers={customers} />;
-  }
-
-  if (user.role === 'customer') {
-    return (
-      <CustomerPortalView
-        user={user}
-        orders={orders}
-        stages={stages}
-        onLogout={handleLogout}
-      />
-    );
+    return <LoginPage onLogin={handleLogin} />;
   }
 
   const attentionCount = orders.filter((o) => o.attentionFlag).length;
@@ -914,8 +901,6 @@ export function App() {
       { id: 'order-history', label: 'Order History', icon: History, section: 'RECORDS' },
       { id: 'settings', label: 'Settings', icon: Settings, section: 'ACCOUNT' },
     ];
-  } else {
-    navItems = [{ id: 'portal-orders', label: 'My Orders', icon: PackageCheck, section: 'PORTAL' }];
   }
 
   const currentNav =
@@ -943,14 +928,6 @@ export function App() {
       onNewOrder={handleTriggerNewOrder}
       onResetDemo={handleResetDemo}
     >
-      {user.role === 'customer' ? (
-        <CustomerPortalView
-          user={user}
-          orders={orders}
-          stages={stages}
-          searchQuery={searchQuery}
-        />
-      ) : (
         <div key={currentNav.id} className="page-transition">
           {currentNav.id === 'new-order' && user.role === 'admin' && (
             <NewOrderView
@@ -1149,7 +1126,6 @@ export function App() {
             onMarkDispatched={handleMarkDispatched}
           />
         </div>
-      )}
     </AppShell>
   );
 }

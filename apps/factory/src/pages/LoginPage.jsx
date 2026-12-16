@@ -54,8 +54,7 @@ const DEMO_STAFF_ACCOUNTS = [
   },
 ];
 
-export function LoginPage({ onLogin, customers }) {
-  const [entryMode, setEntryMode] = useState('factory'); // 'factory' | 'customer'
+export function LoginPage({ onLogin }) {
   const [roleTab, setRoleTab] = useState('admin'); // 'staff' | 'admin'
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -126,20 +125,14 @@ export function LoginPage({ onLogin, customers }) {
     setError('');
     setFieldErrors({});
     if (type === 'admin') {
-      setEntryMode('factory');
       setRoleTab('admin');
       setIdentifier('admin@athelitpro.com');
       setPassword('Admin@2026');
     } else if (type === 'staff1' || type === 'staff2' || type === 'staff3') {
       const account = DEMO_STAFF_ACCOUNTS.find((s) => s.key === type) || DEMO_STAFF_ACCOUNTS[0];
-      setEntryMode('factory');
       setRoleTab('staff');
       setIdentifier(account.email);
       setPassword(account.password);
-    } else if (type === 'customer') {
-      setEntryMode('customer');
-      setIdentifier('customer@apexathletics.in');
-      setPassword('customer123');
     }
   };
 
@@ -166,30 +159,6 @@ export function LoginPage({ onLogin, customers }) {
 
     setTimeout(() => {
       const normalized = identifier.trim().toLowerCase();
-
-      if (entryMode === 'customer') {
-        const matchedCustomer = customers.find(
-          (c) => c.portalEnabled && c.email.toLowerCase() === normalized
-        );
-        if (
-          (matchedCustomer && password === 'customer123') ||
-          (normalized === 'customer@apexathletics.in' && password === 'customer123')
-        ) {
-          const customer = matchedCustomer || customers[0];
-          setLoading(false);
-          onLogin({
-            role: 'customer',
-            name: customer.contactPerson,
-            email: customer.email,
-            customerId: customer.id,
-            customerName: customer.name,
-          });
-          return;
-        }
-        setLoading(false);
-        setError('Invalid customer portal credentials. Please check your email and password.');
-        return;
-      }
 
       if (roleTab === 'admin') {
         if (
@@ -372,15 +341,14 @@ export function LoginPage({ onLogin, customers }) {
                 <Users size={21} />
               </span>
               <strong>Role-Based Access</strong>
-              <span>Admin, Staff &amp; Customer</span>
+              <span>Admin &amp; Staff</span>
             </div>
           </div>
         </section>
 
         {/* Right Auth Card Column */}
         <main className="login-shell">
-          {entryMode === 'factory' && (
-            <div className="role-pill-wrap" role="tablist" aria-label="Factory Login Role">
+          <div className="role-pill-wrap" role="tablist" aria-label="Factory Login Role">
               <span
                 className="role-pill-glide"
                 aria-hidden="true"
@@ -415,18 +383,15 @@ export function LoginPage({ onLogin, customers }) {
                 <span>Admin Login</span>
               </button>
             </div>
-          )}
 
           <div
             ref={cardRef}
-            className={`login-card ${entryMode === 'customer' ? 'login-card--portal' : ''}`}
+            className="login-card"
           >
             <div className="login-card__sheen" aria-hidden="true" />
             <div className="login-brand">
               <BrandLogo variant="lockup" size="lg" />
-              <div className="login-divider-title">
-                {entryMode === 'customer' ? 'Customer Order Portal' : 'Factory CRM System'}
-              </div>
+              <div className="login-divider-title">Factory CRM System</div>
             </div>
 
             <form className="login-form" onSubmit={handleSubmit} noValidate>
@@ -448,7 +413,7 @@ export function LoginPage({ onLogin, customers }) {
                   id="login-identifier"
                   type="text"
                   icon={Mail}
-                  placeholder={entryMode === 'customer' ? 'Customer Email' : 'Email or Username'}
+                  placeholder="Email or Username"
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
                   error={fieldErrors.identifier}
@@ -540,49 +505,6 @@ export function LoginPage({ onLogin, customers }) {
               </div>
             </form>
 
-            {/* Distinct Customer Portal Entry Point */}
-            <div className="portal-entry">
-              {entryMode === 'factory' ? (
-                <>
-                  <div className="portal-entry__text">
-                    <strong>Client / Brand Partner?</strong>
-                    <span>Track your own orders and production progress.</span>
-                  </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setEntryMode('customer');
-                      setError('');
-                      setFieldErrors({});
-                    }}
-                  >
-                    <Building2 size={15} />
-                    <span>Customer Portal</span>
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <div className="portal-entry__text">
-                    <strong>Factory Team Member?</strong>
-                    <span>Return to Staff or Admin CRM sign-in.</span>
-                  </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setEntryMode('factory');
-                      setError('');
-                      setFieldErrors({});
-                    }}
-                  >
-                    <ArrowLeft size={15} />
-                    <span>Factory Login</span>
-                  </Button>
-                </>
-              )}
-            </div>
-
             {/* Clearly identified demo mode helper */}
             <div className="demo-helper">
               <div className="demo-helper__label">
@@ -608,10 +530,6 @@ export function LoginPage({ onLogin, customers }) {
                 <Button variant="secondary" size="sm" onClick={() => fillDemo('staff3')}>
                   <Users size={13} />
                   <span>Staff: Imran</span>
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => fillDemo('customer')}>
-                  <UserCheck size={13} />
-                  <span>Customer</span>
                 </Button>
               </div>
             </div>
