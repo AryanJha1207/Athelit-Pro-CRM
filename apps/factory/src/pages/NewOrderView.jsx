@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -18,42 +18,47 @@ import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Badge } from '../components/ui/Badge';
 import { ProductTypeIcon } from '../components/ui/ProductTypeIcon';
-import { PRODUCT_TYPES, GARMENT_SIZES, computeSizeTotals } from '../data/demoData';
-
-function addDaysISO(days) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
-}
+import {
+  CUSTOMER_SEGMENTS,
+  PRODUCT_TYPES,
+  GARMENT_SIZES,
+  computeSizeTotals,
+  normalizeIndianPhoneDigits,
+} from '../../../../shared/constants';
+import { extractFirebaseErrorMessage } from '../../../../shared/firebase';
+import { addDaysFromTodayISO, validateMediaFile } from '../services/crmRepository';
+import {
+  createIdempotencyKey,
+  factoryApi,
+  uploadOrderImage,
+} from '../services/firebaseRepository';
 
 export function NewOrderView({
   orders = [],
-  customers,
-  staffList,
-  stages,
+  customers = [],
+  staffList = [],
+  stages = [],
   garmentSizes = GARMENT_SIZES,
   onCreateOrder,
   onCancel,
 }) {
-  const nextOrdNum =
-    orders.reduce((max, o) => {
-      const n = parseInt(o.id.replace(/\D/g, ''), 10);
-      return Number.isNaN(n) ? max : Math.max(max, n);
-    }, 2400) + 1;
-
-  const [orderNumber, setOrderNumber] = useState(`ORD-${nextOrdNum}`);
-  const [billNo, setBillNo] = useState(`AP-${1080 + orders.length + 1}`);
-  const [customerMode, setCustomerMode] = useState('existing');
+  const [orderNumber, setOrderNumber] = useState('');
+  const [billNo, setBillNo] = useState('');
+  const [customerMode, setCustomerMode] = useState(customers.length > 0 ? 'existing' : 'new');
   const [customerId, setCustomerId] = useState(customers[0]?.id || '');
   const [newCustomerName, setNewCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
+  const [customerCity, setCustomerCity] = useState('');
+  const [customerSegment, setCustomerSegment] = useState('Apparel Partner');
 
   const [orderPlacedBy, setOrderPlacedBy] = useState(customers[0]?.contactPerson || '');
-  const [designer, setDesigner] = useState(staffList[1]?.name || 'Priya Sharma');
-  const [cuttingMaster, setCuttingMaster] = useState(staffList[2]?.name || 'Imran Shaikh');
+  const [designer, setDesigner] = useState(staffList[1]?.name || staffList[0]?.name || '');
+  const [cuttingMaster, setCuttingMaster] = useState(staffList[2]?.name || staffList[0]?.name || '');
 
-  const [partyBookingDate, setPartyBookingDate] = useState(addDaysISO(0));
-  const [factoryBookingDate, setFactoryBookingDate] = useState(addDaysISO(0));
-  const [dueDate, setDueDate] = useState(addDaysISO(7));
+  const [partyBookingDate, setPartyBookingDate] = useState(addDaysFromTodayISO(0));
+  const [factoryBookingDate, setFactoryBookingDate] = useState(addDaysFromTodayISO(0));
+  const [dueDate, setDueDate] = useState(addDaysFromTodayISO(7));
   const [markUrgent, setMarkUrgent] = useState(false);
 
   const [selectedTypes, setSelectedTypes] = useState(['T-shirt']);
@@ -64,10 +69,56 @@ export function NewOrderView({
     Shorts: { half: {}, full: {} },
     Jacket: { half: {}, full: {} },
   });
-  const [designImage, setDesignImage] = useState('');
+
+  const [pendingImageFile, setPendingImageFile] = useState(null);
+  const [previewImageUrl, setPreviewImageUrl] = useState('');
   const [designImageName, setDesignImageName] = useState('');
+  const [uploadProgress, setUploadProgress] = useState(0);
+
   const [internalNotes, setInternalNotes] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const numbersDirtyRef = useRef(false);
+  const previewUrlRef = useRef('');
+  const submitIdempotencyKeyRef = useRef(null);
+
+  const loadPreviewNumbers = async (force = false) => {
+    try {
+      const res = await factoryApi.previewNextNumbers();
+      if (force || !numbersDirtyRef.current) {
+        if (res?.nextOrderNumber) setOrderNumber(res.nextOrderNumber);
+        if (res?.nextBillNumber) setBillNo(res.nextBillNumber);
+      }
+    } catch {
+      // Numbers will be allocated server-side even if preview is skipped
+    }
+  };
+
+  useEffect(() => {
+    loadPreviewNumbers(false);
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (customerMode === 'existing' && !customerId && customers.length > 0) {
+      setCustomerId(customers[0].id);
+      if (!orderPlacedBy) {
+        setOrderPlacedBy(customers[0].contactPerson || '');
+      }
+    }
+  }, [customers, customerId, customerMode, orderPlacedBy]);
+
+  useEffect(() => {
+    if (staffList.length > 0) {
+      setDesigner((prev) => prev || staffList[1]?.name || staffList[0]?.name || '');
+      setCuttingMaster((prev) => prev || staffList[2]?.name || staffList[0]?.name || '');
+    }
+  }, [staffList]);
 
   const selectedExisting = customers.find((c) => c.id === customerId);
   const resolvedPartyName =
@@ -96,7 +147,7 @@ export function NewOrderView({
   const toggleProductType = (type) => {
     setSelectedTypes((prev) => {
       if (prev.includes(type)) {
-        if (prev.length === 1) return prev; // keep at least one selected
+        if (prev.length === 1) return prev;
         return prev.filter((t) => t !== type);
       }
       return [...prev, type];
@@ -105,8 +156,8 @@ export function NewOrderView({
 
   let autoPriority = 'Normal';
   if (dueDate) {
-    if (dueDate <= addDaysISO(1)) autoPriority = 'Urgent';
-    else if (dueDate <= addDaysISO(3)) autoPriority = 'High';
+    if (dueDate <= addDaysFromTodayISO(1)) autoPriority = 'Urgent';
+    else if (dueDate <= addDaysFromTodayISO(3)) autoPriority = 'High';
   }
   const finalPriority = markUrgent ? 'Urgent' : autoPriority;
 
@@ -132,16 +183,32 @@ export function NewOrderView({
     }));
   };
 
+  const clearSelectedImage = () => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = '';
+    }
+    setPendingImageFile(null);
+    setPreviewImageUrl('');
+    setDesignImageName('');
+    setUploadProgress(0);
+  };
+
   const handleClear = () => {
-    setOrderNumber(`ORD-${nextOrdNum}`);
-    setBillNo(`AP-${1080 + orders.length + 1}`);
-    setCustomerMode('existing');
+    numbersDirtyRef.current = false;
+    submitIdempotencyKeyRef.current = null;
+    loadPreviewNumbers(true);
+    setCustomerMode(customers.length > 0 ? 'existing' : 'new');
     setCustomerId(customers[0]?.id || '');
     setNewCustomerName('');
+    setCustomerPhone('');
+    setCustomerEmail('');
+    setCustomerCity('');
+    setCustomerSegment('Apparel Partner');
     setOrderPlacedBy(customers[0]?.contactPerson || '');
-    setPartyBookingDate(addDaysISO(0));
-    setFactoryBookingDate(addDaysISO(0));
-    setDueDate(addDaysISO(7));
+    setPartyBookingDate(addDaysFromTodayISO(0));
+    setFactoryBookingDate(addDaysFromTodayISO(0));
+    setDueDate(addDaysFromTodayISO(7));
     setMarkUrgent(false);
     setSelectedTypes(['T-shirt']);
     setOrderTitle('');
@@ -151,8 +218,7 @@ export function NewOrderView({
       Shorts: { half: {}, full: {} },
       Jacket: { half: {}, full: {} },
     });
-    setDesignImage('');
-    setDesignImageName('');
+    clearSelectedImage();
     setInternalNotes('');
     setError('');
   };
@@ -160,20 +226,31 @@ export function NewOrderView({
   const handleDesignUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setDesignImage(reader.result);
-        setDesignImageName(file.name);
-      }
-    };
-    reader.readAsDataURL(file);
+    const validationErr = validateMediaFile(file, 'image');
+    if (validationErr) {
+      setError(validationErr);
+      e.target.value = '';
+      return;
+    }
+    setError('');
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+    const objUrl = URL.createObjectURL(file);
+    previewUrlRef.current = objUrl;
+    setPendingImageFile(file);
+    setPreviewImageUrl(objUrl);
+    setDesignImageName(file.name);
+    e.target.value = '';
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e?.preventDefault();
+    if (submitting) return;
+
     const cleanOrdNo = orderNumber.trim().toUpperCase();
-    if (!cleanOrdNo || !billNo.trim()) {
+    const cleanBillNo = billNo.trim().toUpperCase();
+    if (!cleanOrdNo || !cleanBillNo) {
       setError('Order number and Bill no are required.');
       return;
     }
@@ -184,6 +261,13 @@ export function NewOrderView({
     if (!resolvedPartyName) {
       setError('Please select or enter a Party name.');
       return;
+    }
+    if (customerMode === 'new') {
+      const phoneDigits = normalizeIndianPhoneDigits(customerPhone);
+      if (phoneDigits.length !== 10) {
+        setError('Enter a valid 10-digit mobile number for the new customer party.');
+        return;
+      }
     }
     if (!dueDate) {
       setError('Please choose a Delivery date.');
@@ -218,41 +302,75 @@ export function NewOrderView({
       });
 
     setError('');
-    onCreateOrder({
-      id: orderNumber.trim().toUpperCase(),
-      billNo: billNo.trim().toUpperCase(),
-      title: cleanTitle,
-      productType: productSummaryLabel,
-      productTypes: selectedTypes,
-      garmentItems: garmentBreakdowns.map((g) => ({
-        productType: g.productType,
-        sizeGrid: g.sizeGrid,
-        qty: g.grandTotal,
-      })),
-      customerId: customerMode === 'existing' ? customerId : `cust-new-${Date.now()}`,
-      customerName: resolvedPartyName,
-      designer: designer.trim() || 'Priya Sharma',
-      cuttingMaster: cuttingMaster.trim() || 'Imran Shaikh',
-      orderPlacedBy: orderPlacedBy.trim() || resolvedPartyName,
-      partyBookingDate,
-      factoryBookingDate,
-      dueDate,
-      sizeGrid: combinedSizeGrid,
-      items,
-      totalQty: grandTotal,
-      stageId: stages[0]?.id || 'stg-order-placed',
-      priority: finalPriority,
-      designImage,
-      designImageName,
-      internalNotes: internalNotes.trim(),
-    });
+    setSubmitting(true);
+    setUploadProgress(0);
+
+    try {
+      let uploadedMeta = null;
+      if (pendingImageFile) {
+        uploadedMeta = await uploadOrderImage(cleanOrdNo, pendingImageFile, setUploadProgress);
+      }
+
+      if (!submitIdempotencyKeyRef.current) {
+        submitIdempotencyKeyRef.current = createIdempotencyKey('ord');
+      }
+
+      const payload = {
+        idempotencyKey: submitIdempotencyKeyRef.current,
+        orderNumber: cleanOrdNo,
+        billNo: cleanBillNo,
+        customerMode,
+        ...(customerMode === 'existing'
+          ? { customerId }
+          : {
+              partyName: resolvedPartyName,
+              customerPhone: customerPhone.trim(),
+              contactPerson: orderPlacedBy.trim() || resolvedPartyName,
+              ...(customerEmail.trim() ? { customerEmail: customerEmail.trim() } : {}),
+              ...(customerCity.trim() ? { customerCity: customerCity.trim() } : {}),
+              customerSegment,
+            }),
+        productTypes: selectedTypes,
+        title: cleanTitle,
+        designer: designer.trim(),
+        cuttingMaster: cuttingMaster.trim(),
+        orderPlacedBy: orderPlacedBy.trim() || resolvedPartyName,
+        partyBookingDate,
+        factoryBookingDate,
+        dueDate,
+        markUrgent,
+        sizeGrid: combinedSizeGrid,
+        garmentItems: garmentBreakdowns.map((g) => ({
+          productType: g.productType,
+          sizeGrid: g.sizeGrid,
+          qty: g.grandTotal,
+        })),
+        items,
+        internalNotes: internalNotes.trim(),
+        ...(uploadedMeta
+          ? {
+              designImage: uploadedMeta.url,
+              designImageName: uploadedMeta.label,
+              designImageMeta: uploadedMeta,
+              images: [uploadedMeta],
+            }
+          : {}),
+      };
+
+      await onCreateOrder(payload);
+      submitIdempotencyKeyRef.current = null;
+    } catch (err) {
+      setError(extractFirebaseErrorMessage(err, 'Unable to create order.'));
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const quickDates = [
-    { label: 'Today', value: addDaysISO(0) },
-    { label: 'Tomorrow', value: addDaysISO(1) },
-    { label: 'In 3 days', value: addDaysISO(3) },
-    { label: 'In a week', value: addDaysISO(7) },
+    { label: 'Today', value: addDaysFromTodayISO(0) },
+    { label: 'Tomorrow', value: addDaysFromTodayISO(1) },
+    { label: 'In 3 days', value: addDaysFromTodayISO(3) },
+    { label: 'In a week', value: addDaysFromTodayISO(7) },
   ];
 
   return (
@@ -265,11 +383,11 @@ export function NewOrderView({
           </p>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
-          <Button variant="ghost" size="sm" onClick={handleClear}>
+          <Button variant="ghost" size="sm" onClick={handleClear} disabled={submitting}>
             Clear form
           </Button>
           {onCancel && (
-            <Button variant="secondary" size="sm" onClick={onCancel}>
+            <Button variant="secondary" size="sm" onClick={onCancel} disabled={submitting}>
               Back to Orders
             </Button>
           )}
@@ -320,14 +438,22 @@ export function NewOrderView({
                 <Input
                   id="no-order-no"
                   label="Order Number"
+                  placeholder="ORD-2409"
                   value={orderNumber}
-                  onChange={(e) => setOrderNumber(e.target.value)}
+                  onChange={(e) => {
+                    numbersDirtyRef.current = true;
+                    setOrderNumber(e.target.value);
+                  }}
                 />
                 <Input
                   id="no-bill-no"
                   label="Bill No"
+                  placeholder="AP-1089"
                   value={billNo}
-                  onChange={(e) => setBillNo(e.target.value)}
+                  onChange={(e) => {
+                    numbersDirtyRef.current = true;
+                    setBillNo(e.target.value);
+                  }}
                 />
               </div>
 
@@ -343,11 +469,15 @@ export function NewOrderView({
                       value={customerId}
                       onChange={(e) => handleSelectCustomer(e.target.value)}
                     >
-                      {customers.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name} ({c.city})
-                        </option>
-                      ))}
+                      {customers.length === 0 ? (
+                        <option value="">No registered customers yet — switch to New Party</option>
+                      ) : (
+                        customers.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name} ({c.city || 'India'})
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
                 ) : (
@@ -368,6 +498,55 @@ export function NewOrderView({
                   onChange={(e) => setOrderPlacedBy(e.target.value)}
                 />
               </div>
+
+              {customerMode === 'new' && (
+                <>
+                  <div className="form-grid-2">
+                    <Input
+                      id="no-party-phone"
+                      type="tel"
+                      label="Party Mobile Number (Required for Customer Portal)"
+                      placeholder="+91 98204 11290"
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                    />
+                    <Input
+                      id="no-party-email"
+                      type="email"
+                      label="Party Email (optional)"
+                      placeholder="contact@party.in"
+                      value={customerEmail}
+                      onChange={(e) => setCustomerEmail(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-grid-2">
+                    <Input
+                      id="no-party-city"
+                      label="City (optional)"
+                      placeholder="Mumbai, MH"
+                      value={customerCity}
+                      onChange={(e) => setCustomerCity(e.target.value)}
+                    />
+                    <div className="ui-field">
+                      <label className="ui-field__label" htmlFor="no-party-segment">
+                        Customer Segment
+                      </label>
+                      <select
+                        id="no-party-segment"
+                        className="ui-input ui-select"
+                        value={customerSegment}
+                        onChange={(e) => setCustomerSegment(e.target.value)}
+                      >
+                        {CUSTOMER_SEGMENTS.map((seg) => (
+                          <option key={seg} value={seg}>
+                            {seg}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div className="form-grid-2">
                 <Input
@@ -487,7 +666,6 @@ export function NewOrderView({
                 </div>
               </div>
 
-              {/* Dedicated Size Matrix (46 -> 18) for each selected garment type */}
               {garmentBreakdowns.map((garment) => (
                 <div key={garment.productType} className="ui-field">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
@@ -563,7 +741,7 @@ export function NewOrderView({
               {/* Optional Design Image Upload */}
               <div className="ui-field">
                 <span className="ui-field__label">Design Reference Image (optional)</span>
-                {designImage ? (
+                {previewImageUrl ? (
                   <div
                     style={{
                       display: 'flex',
@@ -578,7 +756,7 @@ export function NewOrderView({
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
                       <img
-                        src={designImage}
+                        src={previewImageUrl}
                         alt="Uploaded design preview"
                         style={{
                           width: 56,
@@ -594,17 +772,17 @@ export function NewOrderView({
                           {designImageName || 'Design image'}
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--color-ink-muted)' }}>
-                          Attached to order
+                          {submitting && uploadProgress > 0
+                            ? `Uploading to Cloud Storage (${uploadProgress}%)...`
+                            : 'Ready to upload on order save'}
                         </div>
                       </div>
                     </div>
                     <button
                       type="button"
                       className="ui-icon-btn"
-                      onClick={() => {
-                        setDesignImage('');
-                        setDesignImageName('');
-                      }}
+                      onClick={clearSelectedImage}
+                      disabled={submitting}
                       aria-label="Remove design image"
                     >
                       <X size={16} />
@@ -629,11 +807,11 @@ export function NewOrderView({
                     }}
                   >
                     <Upload size={16} color="var(--color-blue-primary)" />
-                    <span>Click to upload design image (PNG, JPG, WebP)</span>
+                    <span>Click to upload design image (PNG, JPG, WebP · max 5 MB)</span>
                     <input
                       id="no-design-upload"
                       type="file"
-                      accept="image/*"
+                      accept="image/png,image/jpeg,image/webp"
                       className="sr-only"
                       onChange={handleDesignUpload}
                     />
@@ -696,11 +874,10 @@ export function NewOrderView({
             </Badge>
           </div>
 
-          {/* Customer & Product */}
           <div className="os-section">
             <div className="os-section__title">
               <Users size={15} color="var(--color-ink-secondary)" />
-              <span>Customer & Product</span>
+              <span>Customer &amp; Product</span>
             </div>
             <div className="os-box os-cust-grid">
               <div className="os-cust-rows">
@@ -722,9 +899,9 @@ export function NewOrderView({
                 <strong>{orderPlacedBy || '—'}</strong>
               </div>
               <div className="os-product-tile" aria-hidden="true" style={{ overflow: 'hidden' }}>
-                {designImage ? (
+                {previewImageUrl ? (
                   <img
-                    src={designImage}
+                    src={previewImageUrl}
                     alt=""
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   />
@@ -735,7 +912,6 @@ export function NewOrderView({
             </div>
           </div>
 
-          {/* Production Assignments */}
           <div className="os-section">
             <div className="os-section__title">
               <Layers size={15} color="var(--color-ink-secondary)" />
@@ -767,7 +943,6 @@ export function NewOrderView({
             </div>
           </div>
 
-          {/* Important Dates */}
           <div className="os-section">
             <div className="os-section__title">
               <Calendar size={15} color="var(--color-ink-secondary)" />
@@ -791,7 +966,6 @@ export function NewOrderView({
             </div>
           </div>
 
-          {/* Order Quantity */}
           <div className="os-section">
             <div className="os-section__title">
               <Box size={15} color="var(--color-ink-secondary)" />
@@ -823,10 +997,12 @@ export function NewOrderView({
             variant={grandTotal > 0 ? 'primary' : 'secondary'}
             size="lg"
             fullWidth
+            loading={submitting}
+            disabled={submitting}
             style={{ borderRadius: '12px' }}
           >
             <Save size={16} />
-            <span>Save order</span>
+            <span>{submitting ? 'Saving Order...' : 'Save order'}</span>
           </Button>
         </aside>
       </form>

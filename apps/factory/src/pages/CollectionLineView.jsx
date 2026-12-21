@@ -5,7 +5,7 @@ import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { ProductTypeIcon } from '../components/ui/ProductTypeIcon';
 import { AssignCuttingTableModal } from '../components/cutting/AssignCuttingTableModal';
-import { CUTTING_TABLE_STATUSES } from '../data/demoData';
+import { CUTTING_TABLE_STATUSES } from '../../../../shared/constants';
 import {
   getCuttingStageId,
   matchesOrderSearch,

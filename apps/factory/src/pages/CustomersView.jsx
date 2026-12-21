@@ -1,15 +1,20 @@
 import React, { useState } from 'react';
-import { Plus, Mail, Phone, MapPin } from 'lucide-react';
+import { Plus, Mail, Phone, MapPin, AlertCircle } from 'lucide-react';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
+import {
+  CUSTOMER_SEGMENTS,
+  normalizeIndianPhoneDigits,
+} from '../../../../shared/constants';
+import { extractFirebaseErrorMessage } from '../../../../shared/firebase';
 
 export function CustomersView({
-  customers,
-  orders,
-  stages,
+  customers = [],
+  orders = [],
+  stages = [],
   searchQuery,
   onAddCustomer,
   onUpdateCustomer,
@@ -19,6 +24,7 @@ export function CustomersView({
   const [selectedCustomerId, setSelectedCustomerId] = useState(null);
   const selectedCustomer = customers.find((c) => c.id === selectedCustomerId) || null;
   const [createOpen, setCreateOpen] = useState(false);
+
   const [name, setName] = useState('');
   const [contactPerson, setContactPerson] = useState('');
   const [email, setEmail] = useState('');
@@ -26,35 +32,74 @@ export function CustomersView({
   const [city, setCity] = useState('');
   const [segment, setSegment] = useState('Sports Academy');
 
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [detailBusy, setDetailBusy] = useState(false);
+  const [detailError, setDetailError] = useState('');
+
   const filtered = customers.filter((c) => {
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
     return (
-      c.name.toLowerCase().includes(q) ||
-      c.contactPerson.toLowerCase().includes(q) ||
-      c.city.toLowerCase().includes(q) ||
+      (c.name || '').toLowerCase().includes(q) ||
+      (c.contactPerson || '').toLowerCase().includes(q) ||
+      (c.city || '').toLowerCase().includes(q) ||
       (c.phone || '').toLowerCase().includes(q)
     );
   });
 
-  const handleCreate = (e) => {
-    e.preventDefault();
-    if (!name.trim() || !contactPerson.trim() || !email.trim()) return;
-    onAddCustomer({
-      name: name.trim(),
-      contactPerson: contactPerson.trim(),
-      email: email.trim(),
-      phone: phone.trim() || '+91 98000 00000',
-      city: city.trim() || 'Mumbai, MH',
-      segment,
-      portalEnabled: true,
-    });
-    setName('');
-    setContactPerson('');
-    setEmail('');
-    setPhone('');
-    setCity('');
-    setCreateOpen(false);
+  const handleCreate = async (e) => {
+    e?.preventDefault();
+    if (saving) return;
+
+    if (!name.trim() || !contactPerson.trim()) {
+      setFormError('Organization Name and Contact Person are required.');
+      return;
+    }
+    if (normalizeIndianPhoneDigits(phone).length !== 10) {
+      setFormError('Enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+
+    setFormError('');
+    setSaving(true);
+    try {
+      await onAddCustomer({
+        name: name.trim(),
+        contactPerson: contactPerson.trim(),
+        ...(email.trim() ? { email: email.trim() } : {}),
+        phone: phone.trim(),
+        ...(city.trim() ? { city: city.trim() } : {}),
+        segment,
+        portalEnabled: true,
+      });
+      setName('');
+      setContactPerson('');
+      setEmail('');
+      setPhone('');
+      setCity('');
+      setSegment('Sports Academy');
+      setCreateOpen(false);
+    } catch (err) {
+      setFormError(extractFirebaseErrorMessage(err, 'Unable to save customer account.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTogglePortal = async () => {
+    if (!selectedCustomer || !onUpdateCustomer || detailBusy) return;
+    setDetailError('');
+    setDetailBusy(true);
+    try {
+      await onUpdateCustomer(selectedCustomer.id, {
+        portalEnabled: !selectedCustomer.portalEnabled,
+      });
+    } catch (err) {
+      setDetailError(extractFirebaseErrorMessage(err, 'Unable to update portal access.'));
+    } finally {
+      setDetailBusy(false);
+    }
   };
 
   const customerOrders = selectedCustomer
@@ -65,7 +110,13 @@ export function CustomersView({
     <div className="crm-stack">
       <div className="crm-toolbar">
         <span className="ov-section-label">{filtered.length} Customers</span>
-        <Button variant="primary" onClick={() => setCreateOpen(true)}>
+        <Button
+          variant="primary"
+          onClick={() => {
+            setFormError('');
+            setCreateOpen(true);
+          }}
+        >
           <Plus size={16} />
           <span>Add Customer</span>
         </Button>
@@ -94,17 +145,22 @@ export function CustomersView({
               <tbody>
                 {filtered.map((cust) => {
                   const custOrders = orders.filter((o) => o.customerId === cust.id);
-                  const totalUnits = custOrders.reduce((s, o) => s + o.totalQty, 0);
+                  const totalUnits = custOrders.reduce((s, o) => s + (Number(o.totalQty) || 0), 0);
                   return (
                     <tr
                       key={cust.id}
                       className="ui-table__row--clickable"
-                      onClick={() => setSelectedCustomerId(cust.id)}
+                      onClick={() => {
+                        setDetailError('');
+                        setSelectedCustomerId(cust.id);
+                      }}
                     >
                       <td style={{ fontWeight: 600 }}>{cust.name}</td>
                       <td>
                         <div>{cust.contactPerson}</div>
-                        <div style={{ fontSize: 12, color: 'var(--color-ink-muted)' }}>{cust.email}</div>
+                        <div style={{ fontSize: 12, color: 'var(--color-ink-muted)' }}>
+                          {cust.email || cust.phone}
+                        </div>
                       </td>
                       <td>
                         <Badge tone="neutral">{cust.segment}</Badge>
@@ -136,11 +192,9 @@ export function CustomersView({
             {selectedCustomer && onUpdateCustomer ? (
               <Button
                 variant="secondary"
-                onClick={() =>
-                  onUpdateCustomer(selectedCustomer.id, {
-                    portalEnabled: !selectedCustomer.portalEnabled,
-                  })
-                }
+                loading={detailBusy}
+                disabled={detailBusy}
+                onClick={handleTogglePortal}
               >
                 {selectedCustomer.portalEnabled ? 'Disable Customer Portal' : 'Enable Customer Portal'}
               </Button>
@@ -169,16 +223,27 @@ export function CustomersView({
       >
         {selectedCustomer && (
           <div className="crm-stack" style={{ gap: 16 }}>
+            {detailError && (
+              <div className="ui-alert ui-alert--error" role="alert">
+                <AlertCircle size={16} style={{ flexShrink: 0 }} />
+                <span>{detailError}</span>
+              </div>
+            )}
+
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, fontSize: 13.5, color: 'var(--color-ink-secondary)' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Mail size={15} /> {selectedCustomer.email}
-              </span>
+              {selectedCustomer.email && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Mail size={15} /> {selectedCustomer.email}
+                </span>
+              )}
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Phone size={15} /> {selectedCustomer.phone}
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <MapPin size={15} /> {selectedCustomer.city}
-              </span>
+              {selectedCustomer.city && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <MapPin size={15} /> {selectedCustomer.city}
+                </span>
+              )}
             </div>
 
             <div className="ui-field__label">Related Orders ({customerOrders.length})</div>
@@ -230,20 +295,26 @@ export function CustomersView({
 
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={saving ? undefined : () => setCreateOpen(false)}
         title="Add Customer Account"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setCreateOpen(false)}>
+            <Button variant="secondary" onClick={() => setCreateOpen(false)} disabled={saving}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={handleCreate}>
+            <Button variant="primary" onClick={handleCreate} loading={saving} disabled={saving}>
               Save Customer
             </Button>
           </>
         }
       >
         <form onSubmit={handleCreate} className="crm-stack" style={{ gap: 14 }}>
+          {formError && (
+            <div className="ui-alert ui-alert--error" role="alert">
+              <AlertCircle size={16} style={{ flexShrink: 0 }} />
+              <span>{formError}</span>
+            </div>
+          )}
           <Input
             id="cust-org"
             label="Organization Name"
@@ -261,7 +332,7 @@ export function CustomersView({
             <Input
               id="cust-email"
               type="email"
-              label="Email"
+              label="Email (optional)"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -269,15 +340,18 @@ export function CustomersView({
           <div className="form-grid-2">
             <Input
               id="cust-phone"
-              label="Phone"
+              type="tel"
+              label="Mobile Number (10 digits for OTP portal)"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
+              placeholder="+91 98204 11290"
             />
             <Input
               id="cust-city"
               label="City"
               value={city}
               onChange={(e) => setCity(e.target.value)}
+              placeholder="Mumbai, MH"
             />
           </div>
           <div className="ui-field">
@@ -290,11 +364,11 @@ export function CustomersView({
               value={segment}
               onChange={(e) => setSegment(e.target.value)}
             >
-              <option value="Sports Academy">Sports Academy</option>
-              <option value="Corporate Uniforms">Corporate Uniforms</option>
-              <option value="School Uniforms">School Uniforms</option>
-              <option value="Event Apparel">Event Apparel</option>
-              <option value="Athleisure">Athleisure</option>
+              {CUSTOMER_SEGMENTS.map((seg) => (
+                <option key={seg} value={seg}>
+                  {seg}
+                </option>
+              ))}
             </select>
           </div>
         </form>

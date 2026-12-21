@@ -64,56 +64,68 @@ export function ReportsView({ orders, stages, customers, staffList }) {
 
         <div className="crm-stack">
           <Card title="Customer Order Summary">
-            <div className="ui-table-wrap">
-              <table className="ui-table">
-                <thead>
-                  <tr>
-                    <th>Customer</th>
-                    <th>Orders</th>
-                    <th>Total Qty</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {customers.map((c) => {
-                    const cOrders = orders.filter((o) => o.customerId === c.id);
-                    const cQty = cOrders.reduce((s, o) => s + o.totalQty, 0);
-                    return (
-                      <tr key={c.id}>
-                        <td style={{ fontWeight: 600 }}>{c.name}</td>
-                        <td>{cOrders.length}</td>
-                        <td>{cQty.toLocaleString()}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            {customers.length === 0 ? (
+              <div className="ui-empty" style={{ padding: '20px 12px' }}>
+                <div className="ui-empty__title">No customer accounts</div>
+              </div>
+            ) : (
+              <div className="ui-table-wrap">
+                <table className="ui-table">
+                  <thead>
+                    <tr>
+                      <th>Customer</th>
+                      <th>Orders</th>
+                      <th>Total Qty</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {customers.map((c) => {
+                      const cOrders = orders.filter((o) => o.customerId === c.id);
+                      const cQty = cOrders.reduce((s, o) => s + (Number(o.totalQty) || 0), 0);
+                      return (
+                        <tr key={c.id}>
+                          <td style={{ fontWeight: 600 }}>{c.name}</td>
+                          <td>{cOrders.length}</td>
+                          <td>{cQty.toLocaleString()}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </Card>
 
           <Card title="Staff Workload">
-            <div className="crm-stack" style={{ gap: 10 }}>
-              {staffList.map((stf) => {
-                const count = orders.filter((o) => o.assignedStaffId === stf.id).length;
-                return (
-                  <div
-                    key={stf.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '8px 0',
-                      borderBottom: '1px solid var(--color-border)',
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>{stf.name}</div>
-                      <div style={{ fontSize: 12, color: 'var(--color-ink-muted)' }}>{stf.department}</div>
+            {staffList.length === 0 ? (
+              <div className="ui-empty" style={{ padding: '20px 12px' }}>
+                <div className="ui-empty__title">No staff accounts</div>
+              </div>
+            ) : (
+              <div className="crm-stack" style={{ gap: 10 }}>
+                {staffList.map((stf) => {
+                  const count = orders.filter((o) => o.assignedStaffId === stf.id).length;
+                  return (
+                    <div
+                      key={stf.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '8px 0',
+                        borderBottom: '1px solid var(--color-border)',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 13.5 }}>{stf.name}</div>
+                        <div style={{ fontSize: 12, color: 'var(--color-ink-muted)' }}>{stf.department}</div>
+                      </div>
+                      <Badge tone={count > 0 ? 'blue' : 'neutral'}>{count} orders</Badge>
                     </div>
-                    <Badge tone={count > 0 ? 'blue' : 'neutral'}>{count} orders</Badge>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </Card>
         </div>
       </div>

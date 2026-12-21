@@ -5,7 +5,7 @@ import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Badge } from '../components/ui/Badge';
 import { StageProgress } from '../components/ui/StageProgress';
-import { isCuttingStage, matchesOrderSearch } from '../services/crmRepository';
+import { isCuttingStage, matchesOrderSearch, safeMediaUrl } from '../services/crmRepository';
 
 export function ProductionView({
   user,
@@ -172,6 +172,7 @@ export function ProductionView({
                     const assignedTable = order.cuttingTableId
                       ? cuttingTables.find((t) => t.id === order.cuttingTableId)
                       : null;
+                    const safeThumbUrl = safeMediaUrl(order.designImage);
 
                     return (
                       <button
@@ -186,9 +187,9 @@ export function ProductionView({
                             aria-hidden="true"
                             style={{ overflow: 'hidden' }}
                           >
-                            {order.designImage ? (
+                            {safeThumbUrl ? (
                               <img
-                                src={order.designImage}
+                                src={safeThumbUrl}
                                 alt=""
                                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                               />

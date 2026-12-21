@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Badge } from '../ui/Badge';
-import { formatDateTime } from '../../services/crmRepository';
+import { formatDateTime, safeMediaUrl } from '../../services/crmRepository';
 
 export function ArchivedOrderDetailDrawer({ order, customers = [], onClose }) {
   const [previewImage, setPreviewImage] = useState(null);
@@ -21,11 +21,14 @@ export function ArchivedOrderDetailDrawer({ order, customers = [], onClose }) {
 
   const customer = customers.find((c) => c.id === order.customerId);
   const mobileNumber = order.customerPhone || customer?.phone || '—';
-  const images = Array.isArray(order.images) && order.images.length > 0
+  const rawImages = Array.isArray(order.images) && order.images.length > 0
     ? order.images
     : order.designImage
     ? [{ id: 'img-design', label: order.designImageName || 'Order Design', url: order.designImage }]
     : [];
+  const images = rawImages
+    .map((img) => ({ ...img, safeUrl: safeMediaUrl(img?.url) }))
+    .filter((img) => Boolean(img.safeUrl));
   const documents = Array.isArray(order.documents) ? order.documents : [];
   const items = Array.isArray(order.items) ? order.items : [];
   const stageHistory = Array.isArray(order.stageHistory) ? order.stageHistory : [];
@@ -163,7 +166,7 @@ export function ArchivedOrderDetailDrawer({ order, customers = [], onClose }) {
                     className="ah-image-card"
                     onClick={() => setPreviewImage(img)}
                   >
-                    <img src={img.url} alt={img.label || 'Order image'} />
+                    <img src={img.safeUrl} alt={img.label || 'Order image'} />
                     <div className="ah-image-card__caption">
                       <span>{img.label || 'Order Image'}</span>
                       <ZoomIn size={13} />
@@ -182,14 +185,14 @@ export function ArchivedOrderDetailDrawer({ order, customers = [], onClose }) {
                 {documents.map((doc) => {
                   const fileName = typeof doc === 'string' ? doc : doc.fileName;
                   const key = typeof doc === 'string' ? doc : doc.documentId || doc.fileName;
-                  const dataUrl = typeof doc === 'string' ? null : doc.dataUrl;
-                  return dataUrl ? (
+                  const fileUrl = typeof doc === 'string' ? null : safeMediaUrl(doc.url || doc.dataUrl);
+                  return fileUrl ? (
                     <a
                       key={key}
-                      href={dataUrl}
+                      href={fileUrl}
                       download={fileName}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="ah-doc-chip"
                       style={{ textDecoration: 'none', color: 'var(--color-blue-primary)' }}
                     >
@@ -277,7 +280,7 @@ export function ArchivedOrderDetailDrawer({ order, customers = [], onClose }) {
                 <X size={18} />
               </button>
             </div>
-            <img src={previewImage.url} alt={previewImage.label || 'Order preview'} />
+            <img src={previewImage.safeUrl || safeMediaUrl(previewImage.url)} alt={previewImage.label || 'Order preview'} />
           </div>
         </div>
       )}

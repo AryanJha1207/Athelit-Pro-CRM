@@ -3,7 +3,7 @@ import { Check, AlertTriangle, Wrench, PauseCircle, Lock } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
-import { CUTTING_TABLE_STATUSES } from '../../data/demoData';
+import { CUTTING_TABLE_STATUSES } from '../../../../../shared/constants';
 
 export function getTableStatusTone(status, isActive = true) {
   if (!isActive) return 'neutral';

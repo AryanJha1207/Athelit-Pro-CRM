@@ -18,7 +18,7 @@ import {
 import {
   CUTTING_TABLE_STATUSES,
   CUTTING_PROGRESS_STATUSES,
-} from '../data/demoData';
+} from '../../../../shared/constants';
 import {
   getCuttingStageId,
   matchesOrderSearch,

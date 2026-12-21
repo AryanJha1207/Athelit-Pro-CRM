@@ -13,10 +13,11 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Badge } from '../components/ui/Badge';
+import { extractFirebaseErrorMessage } from '../../../../shared/firebase';
 
 export function WorkflowStagesView({
-  stages,
-  orders,
+  stages = [],
+  orders = [],
   onAddStage,
   onRenameStage,
   onDeleteStage,
@@ -26,42 +27,98 @@ export function WorkflowStagesView({
   const [newStageName, setNewStageName] = useState('');
   const [newStageDesc, setNewStageDesc] = useState('');
   const [stageError, setStageError] = useState('');
+  const [busy, setBusy] = useState(false);
 
   const [editingId, setEditingId] = useState(null);
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
 
-  const handleAddStage = (e) => {
+  const handleAddStage = async (e) => {
     e.preventDefault();
+    if (busy) return;
     if (!newStageName.trim()) {
       setStageError('Enter a stage name.');
       return;
     }
-    onAddStage(newStageName.trim(), newStageDesc.trim() || 'Custom production stage');
-    setNewStageName('');
-    setNewStageDesc('');
     setStageError('');
+    setBusy(true);
+    try {
+      await onAddStage(newStageName.trim(), newStageDesc.trim() || 'Custom production stage');
+      setNewStageName('');
+      setNewStageDesc('');
+    } catch (err) {
+      setStageError(extractFirebaseErrorMessage(err, 'Unable to add stage.'));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const startEdit = (stage) => {
     setEditingId(stage.id);
     setEditName(stage.name);
     setEditDesc(stage.description || '');
+    setStageError('');
   };
 
-  const saveEdit = (id) => {
-    if (!editName.trim()) return;
-    onRenameStage(id, editName.trim(), editDesc.trim());
-    setEditingId(null);
+  const saveEdit = async (id) => {
+    if (busy) return;
+    if (!editName.trim()) {
+      setStageError('Stage name cannot be empty.');
+      return;
+    }
+    setStageError('');
+    setBusy(true);
+    try {
+      await onRenameStage(id, editName.trim(), editDesc.trim());
+      setEditingId(null);
+    } catch (err) {
+      setStageError(extractFirebaseErrorMessage(err, 'Unable to update stage.'));
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleDelete = (stageId) => {
+  const handleMove = async (stageId, direction) => {
+    if (busy) return;
+    setStageError('');
+    setBusy(true);
+    try {
+      await onMoveStageOrder(stageId, direction);
+    } catch (err) {
+      setStageError(extractFirebaseErrorMessage(err, 'Unable to reorder stages.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (stageId) => {
+    if (busy) return;
     if (stages.length <= 2) {
       setStageError('At least 2 production stages are required.');
       return;
     }
     setStageError('');
-    onDeleteStage(stageId);
+    setBusy(true);
+    try {
+      await onDeleteStage(stageId);
+    } catch (err) {
+      setStageError(extractFirebaseErrorMessage(err, 'Unable to delete stage.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReset = async () => {
+    if (busy) return;
+    setStageError('');
+    setBusy(true);
+    try {
+      await onResetStages();
+    } catch (err) {
+      setStageError(extractFirebaseErrorMessage(err, 'Unable to reset workflow stages.'));
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -69,7 +126,7 @@ export function WorkflowStagesView({
       <Card
         title="Production Workflow Stages"
         actions={
-          <Button variant="secondary" size="sm" onClick={onResetStages}>
+          <Button variant="secondary" size="sm" onClick={handleReset} disabled={busy}>
             <RotateCcw size={14} />
             <span>Reset Defaults</span>
           </Button>
@@ -125,11 +182,11 @@ export function WorkflowStagesView({
                   <div className="stage-config-row__actions">
                     {isEditing ? (
                       <>
-                        <Button variant="primary" size="sm" onClick={() => saveEdit(stage.id)}>
+                        <Button variant="primary" size="sm" onClick={() => saveEdit(stage.id)} disabled={busy}>
                           <Check size={14} />
                           <span>Save</span>
                         </Button>
-                        <Button variant="secondary" size="sm" onClick={() => setEditingId(null)}>
+                        <Button variant="secondary" size="sm" onClick={() => setEditingId(null)} disabled={busy}>
                           <X size={14} />
                         </Button>
                       </>
@@ -138,8 +195,8 @@ export function WorkflowStagesView({
                         <button
                           type="button"
                           className="ui-icon-btn"
-                          disabled={idx === 0}
-                          onClick={() => onMoveStageOrder(idx, -1)}
+                          disabled={busy || idx === 0}
+                          onClick={() => handleMove(stage.id, 'up')}
                           aria-label={`Move ${stage.name} up`}
                           title="Move up"
                         >
@@ -148,8 +205,8 @@ export function WorkflowStagesView({
                         <button
                           type="button"
                           className="ui-icon-btn"
-                          disabled={idx === stages.length - 1}
-                          onClick={() => onMoveStageOrder(idx, 1)}
+                          disabled={busy || idx === stages.length - 1}
+                          onClick={() => handleMove(stage.id, 'down')}
                           aria-label={`Move ${stage.name} down`}
                           title="Move down"
                         >
@@ -158,6 +215,7 @@ export function WorkflowStagesView({
                         <button
                           type="button"
                           className="ui-icon-btn"
+                          disabled={busy}
                           onClick={() => startEdit(stage)}
                           aria-label={`Rename ${stage.name}`}
                           title="Rename stage"
@@ -167,6 +225,7 @@ export function WorkflowStagesView({
                         <button
                           type="button"
                           className="ui-icon-btn"
+                          disabled={busy}
                           onClick={() => handleDelete(stage.id)}
                           aria-label={`Remove ${stage.name}`}
                           title="Remove stage"
@@ -212,7 +271,7 @@ export function WorkflowStagesView({
                 onChange={(e) => setNewStageDesc(e.target.value)}
               />
             </div>
-            <Button type="submit" variant="primary" size="sm" style={{ height: 38 }}>
+            <Button type="submit" variant="primary" size="sm" style={{ height: 38 }} disabled={busy}>
               <Plus size={15} />
               <span>Add Stage</span>
             </Button>

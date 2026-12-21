@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Archive,
   Search,
@@ -11,14 +11,20 @@ import {
   X,
   Download,
   FileSpreadsheet,
+  AlertCircle,
 } from 'lucide-react';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Badge } from '../components/ui/Badge';
 import { ArchivedOrderDetailDrawer } from '../components/history/ArchivedOrderDetailDrawer';
-import { ARCHIVE_SUPPORTED_YEARS } from '../data/orderHistoryData';
-import { crmRepository, matchesOrderSearch } from '../services/crmRepository';
+import { ARCHIVE_START_YEAR } from '../../../../shared/constants';
+import {
+  IST_TIMEZONE,
+  crmRepository,
+  getTodayISO,
+  matchesOrderSearch,
+} from '../services/crmRepository';
 
 const MONTH_NAMES = [
   'January',
@@ -35,8 +41,12 @@ const MONTH_NAMES = [
   'December',
 ];
 
-function getDispatchParts(dispatchedAt) {
-  const d = new Date(dispatchedAt);
+function getDispatchParts(orderOrDate) {
+  const order =
+    orderOrDate && typeof orderOrDate === 'object'
+      ? orderOrDate
+      : { dispatchedAt: orderOrDate };
+  const d = new Date(order.dispatchedAt);
   if (Number.isNaN(d.getTime())) {
     return {
       year: 2026,
@@ -47,17 +57,28 @@ function getDispatchParts(dispatchedAt) {
       timestamp: 0,
     };
   }
-  const year = d.getFullYear();
-  const month = d.getMonth();
-  const day = String(d.getDate()).padStart(2, '0');
-  const dateKey = `${year}-${String(month + 1).padStart(2, '0')}-${day}`;
-  const dateLabel = d.toLocaleDateString([], {
+  const istDateKey = getTodayISO(d);
+  const dateKey =
+    typeof order.dispatchDateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(order.dispatchDateKey)
+      ? order.dispatchDateKey
+      : istDateKey;
+  const year =
+    typeof order.dispatchYear === 'number' && Number.isInteger(order.dispatchYear)
+      ? order.dispatchYear
+      : Number(dateKey.slice(0, 4));
+  const month =
+    typeof order.dispatchMonth === 'number' && Number.isInteger(order.dispatchMonth)
+      ? order.dispatchMonth
+      : Number(dateKey.slice(5, 7)) - 1;
+  const dateLabel = d.toLocaleDateString('en-IN', {
+    timeZone: IST_TIMEZONE,
     weekday: 'short',
     month: 'short',
     day: 'numeric',
     year: 'numeric',
   });
-  const timeLabel = d.toLocaleTimeString([], {
+  const timeLabel = d.toLocaleTimeString('en-IN', {
+    timeZone: IST_TIMEZONE,
     hour: '2-digit',
     minute: '2-digit',
   });
@@ -75,6 +96,9 @@ export function OrderHistoryView({
   archivedOrders = [],
   customers = [],
   globalSearchQuery = '',
+  loading = false,
+  error = '',
+  onScopeChange,
 }) {
   // Only orders that have actually been marked as Dispatched appear in Order History
   const dispatchedRecords = useMemo(() => {
@@ -82,18 +106,23 @@ export function OrderHistoryView({
       .filter((o) => Boolean(o.dispatchedAt))
       .map((o) => ({
         ...o,
-        _dispatch: getDispatchParts(o.dispatchedAt),
+        _dispatch: getDispatchParts(o),
       }))
       .sort((a, b) => b._dispatch.timestamp - a._dispatch.timestamp);
   }, [archivedOrders]);
 
+  const currentYear = Math.max(ARCHIVE_START_YEAR, Number(getTodayISO().slice(0, 4)));
   const availableYears = useMemo(() => {
-    const years = new Set([
-      ...ARCHIVE_SUPPORTED_YEARS,
-      ...dispatchedRecords.map((o) => o._dispatch.year),
-    ]);
+    const maxYear = Math.max(
+      currentYear + 1,
+      ...dispatchedRecords.map((o) => o._dispatch.year)
+    );
+    const years = new Set();
+    for (let y = ARCHIVE_START_YEAR; y <= maxYear; y += 1) {
+      years.add(y);
+    }
     return Array.from(years).sort((a, b) => a - b);
-  }, [dispatchedRecords]);
+  }, [dispatchedRecords, currentYear]);
 
   const productCategories = useMemo(() => {
     const cats = new Set();
@@ -106,7 +135,7 @@ export function OrderHistoryView({
     return Array.from(cats).sort();
   }, [dispatchedRecords]);
 
-  const [selectedYear, setSelectedYear] = useState(2026);
+  const [selectedYear, setSelectedYear] = useState(currentYear);
   const [selectedMonth, setSelectedMonth] = useState(null); // 0..11 or null
   const [selectedDateKey, setSelectedDateKey] = useState(null); // YYYY-MM-DD or null
   const [selectedArchivedOrder, setSelectedArchivedOrder] = useState(null);
@@ -116,6 +145,31 @@ export function OrderHistoryView({
   const [filterMonth, setFilterMonth] = useState('all'); // 'all' | '0'..'11'
   const [filterDate, setFilterDate] = useState('');
   const [filterCategory, setFilterCategory] = useState('all');
+
+  useEffect(() => {
+    if (!onScopeChange) return;
+    if (filterDate && /^\d{4}-\d{2}-\d{2}$/.test(filterDate)) {
+      onScopeChange({
+        year: Number(filterDate.slice(0, 4)),
+        month: null,
+        dateKey: filterDate,
+      });
+      return;
+    }
+    if (filterMonth !== 'all') {
+      onScopeChange({
+        year: selectedYear,
+        month: Number(filterMonth),
+        dateKey: null,
+      });
+      return;
+    }
+    onScopeChange({
+      year: selectedYear,
+      month: selectedMonth,
+      dateKey: selectedDateKey,
+    });
+  }, [selectedYear, selectedMonth, selectedDateKey, filterMonth, filterDate, onScopeChange]);
 
   const combinedSearch = (localSearch || globalSearchQuery || '').trim();
   const hasActiveFilters =
@@ -416,6 +470,19 @@ export function OrderHistoryView({
         )}
       </div>
 
+      {error && (
+        <div className="ui-alert ui-alert--error" role="alert">
+          <AlertCircle size={16} style={{ flexShrink: 0 }} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {loading && (
+        <div style={{ fontSize: 12.5, color: 'var(--color-ink-muted)' }}>
+          Loading {selectedYear} archived orders...
+        </div>
+      )}
+
       {/* Search / Filter Results View (Repeat Customer History grouped by dispatch date) */}
       {hasActiveFilters ? (
         <div className="crm-stack" style={{ gap: 14 }}>
@@ -582,7 +649,7 @@ export function OrderHistoryView({
                 </span>
               </div>
               <div className="kpi-card__value">{yearOrders.length}</div>
-              <div className="kpi-card__sub">Illustrative demo records</div>
+              <div className="kpi-card__sub">Completed &amp; dispatched</div>
             </div>
 
             <div className="kpi-card">

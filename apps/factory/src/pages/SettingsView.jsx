@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   CheckCircle2,
   RotateCcw,
@@ -12,17 +12,19 @@ import {
   Scissors,
   Wrench,
   Power,
+  AlertCircle,
 } from 'lucide-react';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Badge } from '../components/ui/Badge';
-import { CUTTING_TABLE_STATUSES } from '../data/demoData';
+import { CUTTING_TABLE_STATUSES } from '../../../../shared/constants';
+import { extractFirebaseErrorMessage } from '../../../../shared/firebase';
 import { getTableStatusTone } from '../components/cutting/AssignCuttingTableModal';
 
 export function SettingsView({
   user,
-  factorySettings,
+  factorySettings = {},
   garmentSizes = [],
   cuttingTables = [],
   onUpdateFactorySettings,
@@ -32,40 +34,79 @@ export function SettingsView({
   onRenameCuttingTable,
   onToggleCuttingTableActive,
   onSetCuttingTableStatus,
-  onResetDemo,
 }) {
   const isAdmin = user?.role === 'admin';
 
-  const [factoryName, setFactoryName] = useState(factorySettings.factoryName);
-  const [unitCode, setUnitCode] = useState(factorySettings.unitCode);
-  const [dailyCapacity, setDailyCapacity] = useState(String(factorySettings.dailyCapacityUnits));
-  const [leadDays, setLeadDays] = useState(String(factorySettings.defaultLeadTimeDays));
+  const [factoryName, setFactoryName] = useState(factorySettings.factoryName || '');
+  const [unitCode, setUnitCode] = useState(factorySettings.unitCode || '');
+  const [dailyCapacity, setDailyCapacity] = useState(String(factorySettings.dailyCapacityUnits ?? 1200));
+  const [leadDays, setLeadDays] = useState(String(factorySettings.defaultLeadTimeDays ?? 7));
   const [savedMsg, setSavedMsg] = useState('');
+  const [factoryError, setFactoryError] = useState('');
+  const [savingFactory, setSavingFactory] = useState(false);
 
   const [newSize, setNewSize] = useState('');
   const [sizeError, setSizeError] = useState('');
+  const [savingSizes, setSavingSizes] = useState(false);
   const [editingSizeIdx, setEditingSizeIdx] = useState(null);
   const [editingSizeVal, setEditingSizeVal] = useState('');
 
   const [newTableName, setNewTableName] = useState('');
   const [tableError, setTableError] = useState('');
+  const [savingTables, setSavingTables] = useState(false);
   const [editingTableId, setEditingTableId] = useState(null);
   const [editingTableName, setEditingTableName] = useState('');
 
-  const handleSaveFactory = (e) => {
+  useEffect(() => {
+    setFactoryName(factorySettings.factoryName || '');
+    setUnitCode(factorySettings.unitCode || '');
+    setDailyCapacity(String(factorySettings.dailyCapacityUnits ?? 1200));
+    setLeadDays(String(factorySettings.defaultLeadTimeDays ?? 7));
+  }, [
+    factorySettings.factoryName,
+    factorySettings.unitCode,
+    factorySettings.dailyCapacityUnits,
+    factorySettings.defaultLeadTimeDays,
+  ]);
+
+  const handleSaveFactory = async (e) => {
     e.preventDefault();
-    onUpdateFactorySettings({
-      ...factorySettings,
-      factoryName: factoryName.trim() || factorySettings.factoryName,
-      unitCode: unitCode.trim() || factorySettings.unitCode,
-      dailyCapacityUnits: parseInt(dailyCapacity, 10) || factorySettings.dailyCapacityUnits,
-      defaultLeadTimeDays: parseInt(leadDays, 10) || factorySettings.defaultLeadTimeDays,
-    });
-    setSavedMsg('Factory settings updated.');
-    setTimeout(() => setSavedMsg(''), 2500);
+    if (savingFactory || !onUpdateFactorySettings) return;
+    setFactoryError('');
+    setSavedMsg('');
+    setSavingFactory(true);
+    try {
+      await onUpdateFactorySettings({
+        factoryName: factoryName.trim() || factorySettings.factoryName,
+        unitCode: unitCode.trim() || factorySettings.unitCode,
+        dailyCapacityUnits: parseInt(dailyCapacity, 10) || factorySettings.dailyCapacityUnits,
+        defaultLeadTimeDays: parseInt(leadDays, 10) || factorySettings.defaultLeadTimeDays,
+      });
+      setSavedMsg('Factory settings updated.');
+      setTimeout(() => setSavedMsg(''), 2500);
+    } catch (err) {
+      setFactoryError(extractFirebaseErrorMessage(err, 'Unable to update factory settings.'));
+    } finally {
+      setSavingFactory(false);
+    }
   };
 
-  const handleAddSize = (e) => {
+  const applySizesUpdate = async (nextSizes) => {
+    if (savingSizes || !onUpdateSizes) return false;
+    setSizeError('');
+    setSavingSizes(true);
+    try {
+      await onUpdateSizes(nextSizes);
+      return true;
+    } catch (err) {
+      setSizeError(extractFirebaseErrorMessage(err, 'Unable to update garment sizes.'));
+      return false;
+    } finally {
+      setSavingSizes(false);
+    }
+  };
+
+  const handleAddSize = async (e) => {
     e.preventDefault();
     const val = newSize.trim();
     if (!val) {
@@ -76,46 +117,59 @@ export function SettingsView({
       setSizeError(`Size "${val}" already exists.`);
       return;
     }
-    setSizeError('');
-    onUpdateSizes?.([...garmentSizes, val]);
-    setNewSize('');
+    const ok = await applySizesUpdate([...garmentSizes, val]);
+    if (ok) setNewSize('');
   };
 
-  const handleMoveSize = (idx, dir) => {
+  const handleMoveSize = async (idx, dir) => {
     const target = idx + dir;
     if (target < 0 || target >= garmentSizes.length) return;
     const copy = [...garmentSizes];
     const [moved] = copy.splice(idx, 1);
     copy.splice(target, 0, moved);
-    onUpdateSizes?.(copy);
+    await applySizesUpdate(copy);
   };
 
-  const handleSaveSizeEdit = (idx) => {
+  const handleSaveSizeEdit = async (idx) => {
     const val = editingSizeVal.trim();
     if (!val) return;
     if (garmentSizes.some((s, i) => i !== idx && s.toLowerCase() === val.toLowerCase())) {
       setSizeError(`Size "${val}" already exists.`);
       return;
     }
-    setSizeError('');
     const copy = [...garmentSizes];
     copy[idx] = val;
-    onUpdateSizes?.(copy);
-    setEditingSizeIdx(null);
-    setEditingSizeVal('');
+    const ok = await applySizesUpdate(copy);
+    if (ok) {
+      setEditingSizeIdx(null);
+      setEditingSizeVal('');
+    }
   };
 
-  const handleDeleteSize = (idx) => {
+  const handleDeleteSize = async (idx) => {
     if (garmentSizes.length <= 1) {
       setSizeError('At least 1 garment size is required.');
       return;
     }
-    setSizeError('');
-    onUpdateSizes?.(garmentSizes.filter((_, i) => i !== idx));
+    await applySizesUpdate(garmentSizes.filter((_, i) => i !== idx));
   };
 
-  const handleAddTable = (e) => {
+  const handleResetDefaultSizes = async () => {
+    if (savingSizes || !onResetSizes) return;
+    setSizeError('');
+    setSavingSizes(true);
+    try {
+      await onResetSizes();
+    } catch (err) {
+      setSizeError(extractFirebaseErrorMessage(err, 'Unable to reset garment sizes.'));
+    } finally {
+      setSavingSizes(false);
+    }
+  };
+
+  const handleAddTable = async (e) => {
     e.preventDefault();
+    if (savingTables) return;
     const val = newTableName.trim();
     if (!val) {
       setTableError('Enter a table name (e.g. Table 07).');
@@ -126,11 +180,19 @@ export function SettingsView({
       return;
     }
     setTableError('');
-    onAddCuttingTable?.(val);
-    setNewTableName('');
+    setSavingTables(true);
+    try {
+      await onAddCuttingTable?.(val);
+      setNewTableName('');
+    } catch (err) {
+      setTableError(extractFirebaseErrorMessage(err, 'Unable to add cutting table.'));
+    } finally {
+      setSavingTables(false);
+    }
   };
 
-  const handleSaveTableRename = (tableId) => {
+  const handleSaveTableRename = async (tableId) => {
+    if (savingTables) return;
     const val = editingTableName.trim();
     if (!val) return;
     if (cuttingTables.some((t) => t.id !== tableId && t.name.toLowerCase() === val.toLowerCase())) {
@@ -138,9 +200,16 @@ export function SettingsView({
       return;
     }
     setTableError('');
-    onRenameCuttingTable?.(tableId, val);
-    setEditingTableId(null);
-    setEditingTableName('');
+    setSavingTables(true);
+    try {
+      await onRenameCuttingTable?.(tableId, val);
+      setEditingTableId(null);
+      setEditingTableName('');
+    } catch (err) {
+      setTableError(extractFirebaseErrorMessage(err, 'Unable to rename cutting table.'));
+    } finally {
+      setSavingTables(false);
+    }
   };
 
   return (
@@ -152,12 +221,6 @@ export function SettingsView({
         </div>
         <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
           <Badge tone="blue">{isAdmin ? 'Admin' : 'Staff'}</Badge>
-          {onResetDemo && (
-            <Button variant="secondary" size="sm" onClick={onResetDemo}>
-              <RotateCcw size={14} />
-              <span>Reset Workspace Data</span>
-            </Button>
-          )}
         </div>
       </Card>
 
@@ -167,7 +230,7 @@ export function SettingsView({
             title="Edit Sizes"
             actions={
               onResetSizes && (
-                <Button variant="secondary" size="sm" onClick={onResetSizes}>
+                <Button variant="secondary" size="sm" onClick={handleResetDefaultSizes} disabled={savingSizes}>
                   <RotateCcw size={14} />
                   <span>Reset Defaults</span>
                 </Button>
@@ -206,6 +269,7 @@ export function SettingsView({
                           <button
                             type="button"
                             className="ui-icon-btn"
+                            disabled={savingSizes}
                             onClick={() => handleSaveSizeEdit(idx)}
                             title="Save size"
                             aria-label="Save size"
@@ -230,7 +294,7 @@ export function SettingsView({
                           <button
                             type="button"
                             className="ui-icon-btn"
-                            disabled={idx === 0}
+                            disabled={savingSizes || idx === 0}
                             onClick={() => handleMoveSize(idx, -1)}
                             title="Move left"
                             aria-label={`Move size ${sz} left`}
@@ -252,7 +316,7 @@ export function SettingsView({
                           <button
                             type="button"
                             className="ui-icon-btn"
-                            disabled={idx === garmentSizes.length - 1}
+                            disabled={savingSizes || idx === garmentSizes.length - 1}
                             onClick={() => handleMoveSize(idx, 1)}
                             title="Move right"
                             aria-label={`Move size ${sz} right`}
@@ -263,6 +327,7 @@ export function SettingsView({
                           <button
                             type="button"
                             className="ui-icon-btn"
+                            disabled={savingSizes}
                             onClick={() => {
                               setEditingSizeIdx(idx);
                               setEditingSizeVal(sz);
@@ -276,6 +341,7 @@ export function SettingsView({
                           <button
                             type="button"
                             className="ui-icon-btn"
+                            disabled={savingSizes}
                             onClick={() => handleDeleteSize(idx)}
                             title="Remove size"
                             aria-label={`Remove size ${sz}`}
@@ -311,7 +377,7 @@ export function SettingsView({
                     onChange={(e) => setNewSize(e.target.value)}
                   />
                 </div>
-                <Button type="submit" variant="primary" size="sm" style={{ height: 38 }}>
+                <Button type="submit" variant="primary" size="sm" style={{ height: 38 }} disabled={savingSizes}>
                   <Plus size={15} />
                   <span>Add Size</span>
                 </Button>
@@ -355,6 +421,7 @@ export function SettingsView({
                                 <button
                                   type="button"
                                   className="ui-icon-btn"
+                                  disabled={savingTables}
                                   onClick={() => handleSaveTableRename(table.id)}
                                   title="Save table name"
                                 >
@@ -401,6 +468,7 @@ export function SettingsView({
                               <Button
                                 variant="ghost"
                                 size="sm"
+                                disabled={savingTables}
                                 onClick={() => {
                                   setEditingTableId(table.id);
                                   setEditingTableName(table.name);
@@ -413,7 +481,7 @@ export function SettingsView({
                               <Button
                                 variant={isMaint ? 'secondary' : 'ghost'}
                                 size="sm"
-                                disabled={hasOrder}
+                                disabled={savingTables || hasOrder}
                                 title={
                                   hasOrder
                                     ? 'Complete or reassign the active order before changing maintenance status'
@@ -435,13 +503,13 @@ export function SettingsView({
                               <Button
                                 variant="secondary"
                                 size="sm"
-                                disabled={hasOrder}
+                                disabled={savingTables || hasOrder}
                                 title={
                                   hasOrder
                                     ? 'Complete or reassign the active order before deactivating'
                                     : undefined
                                 }
-                                onClick={() => onToggleCuttingTableActive?.(table.id)}
+                                onClick={() => onToggleCuttingTableActive?.(table.id, !table.isActive)}
                               >
                                 <Power size={13} />
                                 <span>{table.isActive ? 'Deactivate' : 'Activate'}</span>
@@ -476,7 +544,7 @@ export function SettingsView({
                     onChange={(e) => setNewTableName(e.target.value)}
                   />
                 </div>
-                <Button type="submit" variant="primary" size="sm" style={{ height: 38 }}>
+                <Button type="submit" variant="primary" size="sm" style={{ height: 38 }} disabled={savingTables}>
                   <Plus size={15} />
                   <span>Add Table</span>
                 </Button>
@@ -486,6 +554,12 @@ export function SettingsView({
 
           <Card title="Factory Unit Configuration">
             <form onSubmit={handleSaveFactory} className="crm-stack" style={{ gap: 14 }}>
+              {factoryError && (
+                <div className="ui-alert ui-alert--error">
+                  <AlertCircle size={16} />
+                  <span>{factoryError}</span>
+                </div>
+              )}
               {savedMsg && (
                 <div className="ui-alert ui-alert--success">
                   <CheckCircle2 size={16} />
@@ -523,7 +597,7 @@ export function SettingsView({
                 />
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <Button type="submit" variant="primary">
+                <Button type="submit" variant="primary" loading={savingFactory} disabled={savingFactory}>
                   Save Factory Settings
                 </Button>
               </div>

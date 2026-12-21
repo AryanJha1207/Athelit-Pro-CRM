@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   LayoutDashboard,
   ClipboardList,
   Factory,
   Users,
   UserCheck,
+  MessageSquare,
   BarChart3,
   Settings,
   GitBranch,
@@ -12,14 +13,25 @@ import {
   Layers,
   History,
   ShieldCheck,
+  AlertCircle,
+  X,
 } from 'lucide-react';
 import {
+  ARCHIVE_START_YEAR,
   DEFAULT_STAGES,
   GARMENT_SIZES,
-  CUTTING_TABLE_STATUSES,
-  CUTTING_PROGRESS_STATUSES,
-} from './data/demoData';
-import { crmRepository, getTodayISO, getCuttingStageId } from './services/crmRepository';
+} from '../../../shared/constants';
+import { extractFirebaseErrorMessage, isFirebaseConfigured } from '../../../shared/firebase';
+import { getCuttingStageId } from './services/crmRepository';
+import {
+  AUDIT_LOGS_PAGE_SIZE,
+  factoryApi,
+  fetchOlderAuditLogs,
+  signOutFactory,
+  subscribeArchivedOrders,
+  subscribeFactoryAuth,
+  subscribeFactoryWorkspace,
+} from './services/firebaseRepository';
 import { LoginPage } from './pages/LoginPage';
 import { AppShell } from './components/layout/AppShell';
 import { OverviewView } from './pages/OverviewView';
@@ -31,841 +43,440 @@ import { OrderHistoryView } from './pages/OrderHistoryView';
 import { AuditTrailView } from './pages/AuditTrailView';
 import { CustomersView } from './pages/CustomersView';
 import { StaffView } from './pages/StaffView';
+import { CustomerMessagesView } from './pages/CustomerMessagesView';
 import { ReportsView } from './pages/ReportsView';
 import { SettingsView } from './pages/SettingsView';
 import { WorkflowStagesView } from './pages/WorkflowStagesView';
 import { NewOrderView } from './pages/NewOrderView';
 import { OrderDetailModal } from './components/orders/OrderDetailModal';
 
-export function App() {
-  const [initialState] = useState(() => crmRepository.loadState());
+const DEFAULT_FACTORY_SETTINGS = {
+  factoryName: 'AthleitPRO Garment Unit 01',
+  unitCode: 'AP-MUM-01',
+  dailyCapacityUnits: 1200,
+  defaultLeadTimeDays: 7,
+  qualityTargetPercent: 98.5,
+  notifyOnStageDelay: true,
+  customerPortalPublicTracking: true,
+};
 
+function mergeAuditPages(latestPage, existingLogs) {
+  const seen = new Set();
+  const merged = [];
+  for (const item of latestPage) {
+    if (!seen.has(item.auditId)) {
+      seen.add(item.auditId);
+      merged.push(item);
+    }
+  }
+  for (const item of existingLogs) {
+    if (!seen.has(item.auditId)) {
+      seen.add(item.auditId);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
+export function App() {
   const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authError, setAuthError] = useState('');
+
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState('');
+  const [actionError, setActionError] = useState('');
+
   const [activePage, setActivePage] = useState('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrderId, setSelectedOrderId] = useState(null);
 
-  const [stages, setStages] = useState(() => initialState.stages);
-  const [garmentSizes, setGarmentSizes] = useState(() => initialState.garmentSizes || GARMENT_SIZES);
-  const [orders, setOrders] = useState(() => initialState.orders);
-  const [customers, setCustomers] = useState(() => initialState.customers);
-  const [staffList, setStaffList] = useState(() => initialState.staffList);
-  const [cuttingTables, setCuttingTables] = useState(() => initialState.cuttingTables || []);
-  const [archivedOrders, setArchivedOrders] = useState(() => initialState.archivedOrders || []);
-  const [auditLogs, setAuditLogs] = useState(() => initialState.auditLogs || []);
-  const [factorySettings, setFactorySettings] = useState(() => initialState.factorySettings);
-  const [activityLog, setActivityLog] = useState(() => initialState.activityLog);
+  const [stages, setStages] = useState(DEFAULT_STAGES);
+  const [garmentSizes, setGarmentSizes] = useState(GARMENT_SIZES);
+  const [orders, setOrders] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [staffList, setStaffList] = useState([]);
+  const [cuttingTables, setCuttingTables] = useState([]);
+  const [customerMessages, setCustomerMessages] = useState([]);
+  const [factorySettings, setFactorySettings] = useState(DEFAULT_FACTORY_SETTINGS);
+  const [activityLog, setActivityLog] = useState([]);
 
+  // Audit logs (admin-only, paginated)
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [hasMoreAuditLogs, setHasMoreAuditLogs] = useState(false);
+  const [loadingMoreAudit, setLoadingMoreAudit] = useState(false);
+
+  // Scoped Order History subscription
+  const currentYear = Math.max(ARCHIVE_START_YEAR, new Date().getFullYear());
+  const [archiveScope, setArchiveScope] = useState({
+    year: currentYear,
+    month: null,
+    dateKey: null,
+  });
+  const [archivedOrders, setArchivedOrders] = useState([]);
+  const [archiveLoading, setArchiveLoading] = useState(false);
+  const [archiveError, setArchiveError] = useState('');
+
+  const loadedExtraAuditRef = useRef(false);
+
+  const resetWorkspaceState = useCallback(() => {
+    setStages(DEFAULT_STAGES);
+    setGarmentSizes(GARMENT_SIZES);
+    setOrders([]);
+    setCustomers([]);
+    setStaffList([]);
+    setCuttingTables([]);
+    setCustomerMessages([]);
+    setFactorySettings(DEFAULT_FACTORY_SETTINGS);
+    setActivityLog([]);
+    setAuditLogs([]);
+    setHasMoreAuditLogs(false);
+    setArchivedOrders([]);
+    setWorkspaceError('');
+    setActionError('');
+    setArchiveError('');
+    setSearchQuery('');
+    setSelectedOrderId(null);
+    loadedExtraAuditRef.current = false;
+  }, []);
+
+  // Auth listener
   useEffect(() => {
-    crmRepository.saveState({
-      stages,
-      garmentSizes,
-      orders,
-      customers,
-      staffList,
-      cuttingTables,
-      archivedOrders,
-      auditLogs,
-      factorySettings,
-      activityLog,
-    });
-  }, [
-    stages,
-    garmentSizes,
-    orders,
-    customers,
-    staffList,
-    cuttingTables,
-    archivedOrders,
-    auditLogs,
-    factorySettings,
-    activityLog,
-  ]);
+    const unsub = subscribeFactoryAuth(
+      (authUser) => {
+        setAuthError('');
+        if (!authUser) {
+          setUser(null);
+          resetWorkspaceState();
+          setWorkspaceLoading(false);
+        } else {
+          setUser((prev) => {
+            if (!prev || prev.uid !== authUser.uid) {
+              setActivePage('overview');
+              setSearchQuery('');
+              setSelectedOrderId(null);
+            }
+            return authUser;
+          });
+        }
+        setAuthLoading(false);
+      },
+      (errMsg) => {
+        setAuthError(errMsg);
+        setAuthLoading(false);
+      }
+    );
+    return () => unsub();
+  }, [resetWorkspaceState]);
 
-  const recordActivity = (type, message, entityId = null) => {
-    const entry = crmRepository.buildActivityEntry({
-      type,
-      actor: user?.name || 'Factory Admin',
-      message,
-      entityId,
-    });
-    setActivityLog((prev) => [entry, ...prev].slice(0, 50));
-  };
+  // Role-aware Firestore real-time listeners
+  useEffect(() => {
+    if (!user?.role) return undefined;
 
-  const recordAuditLog = ({
-    category,
-    actionType,
-    actionLabel,
-    crmSection,
-    partyName = null,
-    orderNumber = null,
-    affectedRecord,
-    previousValue = null,
-    newValue = null,
-    description,
-  }) => {
-    const entry = {
-      auditId: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      actorStaffId: user?.staffId || 'stf-5',
-      actorName: user?.name || 'Arjun Menon',
-      actorRole: user?.title || (user?.role === 'admin' ? 'Factory Operations Admin' : 'Factory Staff'),
-      category,
-      actionType,
-      actionLabel,
-      crmSection,
-      partyName,
-      orderNumber,
-      affectedRecord: affectedRecord || (partyName ? `${partyName}${orderNumber ? ` (Order No. ${orderNumber})` : ''}` : crmSection),
-      previousValue,
-      newValue,
-      description,
-      timestamp: new Date().toISOString(),
-    };
-    setAuditLogs((prev) => [entry, ...prev].slice(0, 200));
-  };
+    setWorkspaceLoading(true);
+    setWorkspaceError('');
+
+    const unsub = subscribeFactoryWorkspace(user.role, {
+      onStages: setStages,
+      onOrders: setOrders,
+      onCuttingTables: setCuttingTables,
+      onActivityLog: setActivityLog,
+      onFactorySettings: (data) =>
+        setFactorySettings({ ...DEFAULT_FACTORY_SETTINGS, ...data }),
+      onGarmentSizes: setGarmentSizes,
+      onCustomers: setCustomers,
+      onStaffList: setStaffList,
+      onCustomerMessages: setCustomerMessages,
+      onAuditLogs: (latestPage, hasMore) => {
+        if (loadedExtraAuditRef.current) {
+          setAuditLogs((prev) => mergeAuditPages(latestPage, prev));
+        } else {
+          setAuditLogs(latestPage);
+          setHasMoreAuditLogs(hasMore);
+        }
+      },
+      onReady: () => setWorkspaceLoading(false),
+      onError: (msg) => {
+        setWorkspaceError(msg);
+        setWorkspaceLoading(false);
+      },
+    });
+
+    return () => unsub();
+  }, [user?.uid, user?.role]);
+
+  // Year/month/day-scoped Order History listener
+  useEffect(() => {
+    if (!user?.role) return undefined;
+
+    setArchiveLoading(true);
+    setArchiveError('');
+    const unsub = subscribeArchivedOrders(archiveScope, {
+      onData: (docs) => {
+        setArchivedOrders(docs);
+        setArchiveLoading(false);
+      },
+      onError: (msg) => {
+        setArchiveError(msg);
+        setArchiveLoading(false);
+      },
+    });
+
+    return () => unsub();
+  }, [user?.uid, user?.role, archiveScope]);
 
   const handleLogin = (loggedInUser) => {
+    setAuthError('');
     setUser(loggedInUser);
     setSearchQuery('');
     setSelectedOrderId(null);
     setActivePage('overview');
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await signOutFactory();
+    } catch {
+      // Ignore sign-out errors and clear UI session
+    }
     setUser(null);
-    setSearchQuery('');
-    setSelectedOrderId(null);
+    resetWorkspaceState();
   };
 
-  const releaseTableForOrder = (orderId) => {
-    setCuttingTables((prev) =>
-      prev.map((t) =>
-        t.assignedOrderId === orderId
-          ? {
-              ...t,
-              status:
-                t.status === CUTTING_TABLE_STATUSES.MAINTENANCE
-                  ? CUTTING_TABLE_STATUSES.MAINTENANCE
-                  : CUTTING_TABLE_STATUSES.AVAILABLE,
-              assignedOrderId: null,
-              assignedAt: null,
-              startedAt: null,
-            }
-          : t
-      )
-    );
+  // Run direct button actions safely and surface errors cleanly
+  const runAction = async (fn, fallbackMessage) => {
+    setActionError('');
+    try {
+      return await fn();
+    } catch (err) {
+      const msg = extractFirebaseErrorMessage(err, fallbackMessage);
+      setActionError(msg);
+      throw new Error(msg);
+    }
   };
 
-  const appendStageCompletion = (order, completedStageId, completedAt) => {
-    const stg = stages.find((s) => s.id === completedStageId);
-    if (!stg) return order.stageHistory || [];
-    const prevHistory = Array.isArray(order.stageHistory) ? order.stageHistory : [];
-    return [
-      ...prevHistory,
-      {
-        stageId: stg.id,
-        stageName: stg.name,
-        status: 'Completed',
-        completedAt,
-      },
-    ];
+  // Load older audit logs beyond the initial 200 entries
+  const handleLoadMoreAuditLogs = async () => {
+    if (loadingMoreAudit || !hasMoreAuditLogs || auditLogs.length === 0) return;
+    const lastTimestamp = auditLogs[auditLogs.length - 1]?.timestamp;
+    if (!lastTimestamp) return;
+    setLoadingMoreAudit(true);
+    setActionError('');
+    try {
+      const { items, hasMore } = await fetchOlderAuditLogs(
+        lastTimestamp,
+        AUDIT_LOGS_PAGE_SIZE
+      );
+      loadedExtraAuditRef.current = true;
+      setAuditLogs((prev) => mergeAuditPages(prev, items));
+      setHasMoreAuditLogs(hasMore);
+    } catch (err) {
+      setActionError(extractFirebaseErrorMessage(err, 'Failed to load older audit entries.'));
+    } finally {
+      setLoadingMoreAudit(false);
+    }
   };
 
   // Order mutations
-  const handleUpdateOrder = (orderId, patch) => {
-    const now = new Date().toISOString();
-    const cuttingStageId = getCuttingStageId(stages);
-    const existing = orders.find((o) => o.id === orderId);
-    const stageChanged = patch.stageId && existing && patch.stageId !== existing.stageId;
+  const handleCreateOrder = async (payload) => {
+    setActionError('');
+    const result = await factoryApi.createOrder(payload);
+    setActivePage('orders');
+    return result;
+  };
 
-    if (stageChanged && existing.stageId === cuttingStageId && existing.cuttingTableId) {
-      releaseTableForOrder(orderId);
+  const handleUpdateOrder = async (orderId, patch) => {
+    setActionError('');
+    return factoryApi.updateOrder(orderId, patch);
+  };
+
+  const handleMoveOrderStage = async (orderId, targetStageId, customerNote) =>
+    runAction(
+      () => factoryApi.moveOrderStage(orderId, targetStageId, customerNote),
+      'Failed to move order stage.'
+    );
+
+  const handleDeleteOrder = async (orderId) => {
+    setActionError('');
+    return factoryApi.deleteOrder(orderId);
+  };
+
+  const handleMarkDispatched = async (orderId, pendingMedia) => {
+    setActionError('');
+    return factoryApi.markOrderDispatched(orderId, pendingMedia);
+  };
+
+  // Cutting table mutations
+  const handleAssignCuttingTable = async (orderId, tableId) =>
+    runAction(
+      () => factoryApi.assignCuttingTable(orderId, tableId),
+      'Failed to assign cutting table.'
+    );
+
+  const handleReassignCuttingTable = async (orderId, newTableId) =>
+    runAction(
+      () => factoryApi.reassignCuttingTable(orderId, newTableId),
+      'Failed to reassign cutting table.'
+    );
+
+  const handleStartCutting = async (orderId) =>
+    runAction(() => factoryApi.startCutting(orderId), 'Failed to start cutting.');
+
+  const handlePauseCutting = async (orderId) =>
+    runAction(() => factoryApi.pauseCutting(orderId), 'Failed to pause cutting.');
+
+  const handleResumeCutting = async (orderId) =>
+    runAction(() => factoryApi.resumeCutting(orderId), 'Failed to resume cutting.');
+
+  const handleCompleteCutting = async (orderId) =>
+    runAction(() => factoryApi.completeCutting(orderId), 'Failed to complete cutting.');
+
+  // Admin Cutting Table settings
+  const handleAddCuttingTable = async (name) => {
+    setActionError('');
+    return factoryApi.addCuttingTable(name);
+  };
+
+  const handleRenameCuttingTable = async (tableId, name) => {
+    setActionError('');
+    return factoryApi.renameCuttingTable(tableId, name);
+  };
+
+  const handleToggleCuttingTableActive = async (tableId, nextIsActive) =>
+    runAction(
+      () => factoryApi.toggleCuttingTableActive(tableId, nextIsActive),
+      'Failed to update cutting table state.'
+    );
+
+  const handleSetCuttingTableStatus = async (tableId, nextStatus) =>
+    runAction(
+      () => factoryApi.setCuttingTableStatus(tableId, nextStatus),
+      'Failed to update cutting table status.'
+    );
+
+  // Customers & Staff mutations (Admin)
+  const handleAddCustomer = async (cust) => {
+    setActionError('');
+    return factoryApi.addCustomer(cust);
+  };
+
+  const handleUpdateCustomer = async (customerId, patch) =>
+    runAction(
+      () => factoryApi.updateCustomer(customerId, patch),
+      'Failed to update customer account.'
+    );
+
+  const handleAddStaff = async (member) => {
+    setActionError('');
+    return factoryApi.createStaffAccount(member);
+  };
+
+  const handleUpdateStaff = async (staffId, patch) =>
+    runAction(
+      () => factoryApi.updateStaffAccount(staffId, patch),
+      'Failed to update staff account.'
+    );
+
+  // Workflow Stage mutations (Admin)
+  const handleAddStage = async (name, description) => {
+    setActionError('');
+    return factoryApi.addWorkflowStage(name, description);
+  };
+
+  const handleRenameStage = async (stageId, name, description) => {
+    setActionError('');
+    return factoryApi.renameWorkflowStage(stageId, name, description);
+  };
+
+  const handleMoveStageOrder = async (stageId, direction) =>
+    runAction(
+      () => factoryApi.moveWorkflowStageOrder(stageId, direction),
+      'Failed to reorder workflow stages.'
+    );
+
+  const handleDeleteStage = async (stageId) => {
+    setActionError('');
+    return factoryApi.deleteWorkflowStage(stageId);
+  };
+
+  const handleResetStages = async () => {
+    setActionError('');
+    return factoryApi.resetWorkflowStages();
+  };
+
+  // Factory Settings & Sizes (Admin)
+  const handleUpdateFactorySettings = async (patch) => {
+    setActionError('');
+    return factoryApi.updateFactorySettings(patch);
+  };
+
+  const handleUpdateSizes = async (nextSizes) => {
+    setActionError('');
+    return factoryApi.updateGarmentSizes(nextSizes);
+  };
+
+  const handleResetSizes = async () => {
+    setActionError('');
+    return factoryApi.updateGarmentSizes(GARMENT_SIZES);
+  };
+
+  // Customer Messages (Admin)
+  const handleMarkMessageReviewed = async (messageId) =>
+    factoryApi.markMessageReviewed(messageId);
+
+  const handleSelectOrderById = (orderId) => {
+    const found = orders.find((o) => o.id === orderId);
+    if (found) {
+      setSelectedOrderId(found.id);
+    } else {
+      setActivePage('order-history');
     }
-
-    setOrders((prev) =>
-      prev.map((o) => {
-        if (o.id !== orderId) return o;
-        const extra = {};
-        if (stageChanged) {
-          extra.stageHistory = appendStageCompletion(o, o.stageId, now);
-        }
-        if (stageChanged && patch.stageId === cuttingStageId) {
-          extra.cuttingTableId = null;
-          extra.cuttingStatus = CUTTING_PROGRESS_STATUSES.PENDING;
-          extra.cuttingQueuedAt = now;
-        } else if (stageChanged && o.stageId === cuttingStageId) {
-          extra.cuttingTableId = null;
-        }
-        return { ...o, ...patch, ...extra, updatedAt: now };
-      })
-    );
-    recordActivity('order_updated', `Updated order ${orderId}`, orderId);
-    if (existing) {
-      if (patch.totalQty !== undefined && patch.totalQty !== existing.totalQty) {
-        recordAuditLog({
-          category: 'Orders',
-          actionType: 'quantity_updated',
-          actionLabel: 'Order quantity updated',
-          crmSection: 'Orders',
-          partyName: existing.customerName,
-          orderNumber: existing.id,
-          previousValue: `${existing.totalQty} pcs`,
-          newValue: `${patch.totalQty} pcs`,
-          description: `Updated total quantity for ${existing.customerName} (${existing.id}).`,
-        });
-      } else if (stageChanged) {
-        const prevStg = stages.find((s) => s.id === existing.stageId)?.name || existing.stageId;
-        const nextStg = stages.find((s) => s.id === patch.stageId)?.name || patch.stageId;
-        recordAuditLog({
-          category: 'Production',
-          actionType: 'stage_updated',
-          actionLabel: 'Production stage updated',
-          crmSection: 'Production Board',
-          partyName: existing.customerName,
-          orderNumber: existing.id,
-          previousValue: prevStg,
-          newValue: nextStg,
-          description: `Moved ${existing.customerName} (${existing.id}) from ${prevStg} to ${nextStg}.`,
-        });
-      } else {
-        recordAuditLog({
-          category: 'Orders',
-          actionType: 'order_modified',
-          actionLabel: 'Updated order details',
-          crmSection: 'Orders',
-          partyName: existing.customerName,
-          orderNumber: existing.id,
-          description: `Saved updates to ${existing.customerName} (${existing.id}).`,
-        });
-      }
-    }
-  };
-
-  const handleMoveOrderStage = (orderId, nextStageId) => {
-    const nextStage = stages.find((s) => s.id === nextStageId);
-    const cuttingStageId = getCuttingStageId(stages);
-    const existing = orders.find((o) => o.id === orderId);
-    const now = new Date().toISOString();
-
-    if (existing && existing.stageId === cuttingStageId && nextStageId !== cuttingStageId && existing.cuttingTableId) {
-      releaseTableForOrder(orderId);
-    }
-
-    setOrders((prev) =>
-      prev.map((o) => {
-        if (o.id !== orderId) return o;
-        const cuttingPatch =
-          nextStageId === cuttingStageId
-            ? {
-                cuttingTableId: null,
-                cuttingStatus: CUTTING_PROGRESS_STATUSES.PENDING,
-                cuttingQueuedAt: now,
-              }
-            : o.stageId === cuttingStageId
-            ? { cuttingTableId: null }
-            : {};
-        return {
-          ...o,
-          ...cuttingPatch,
-          stageHistory: appendStageCompletion(o, o.stageId, now),
-          stageId: nextStageId,
-          updatedAt: now,
-          customerNote: nextStage
-            ? `Order moved to ${nextStage.name} stage.`
-            : o.customerNote,
-        };
-      })
-    );
-    if (nextStage) {
-      recordActivity('stage_moved', `Moved ${orderId} to ${nextStage.name}`, orderId);
-      if (existing) {
-        const prevStg = stages.find((s) => s.id === existing.stageId)?.name || existing.stageId;
-        recordAuditLog({
-          category: 'Production',
-          actionType: 'stage_updated',
-          actionLabel: 'Production stage updated',
-          crmSection: 'Production Board',
-          partyName: existing.customerName,
-          orderNumber: existing.id,
-          previousValue: prevStg,
-          newValue: nextStage.name,
-          description: `Moved ${existing.customerName} (${existing.id}) to ${nextStage.name}.`,
-        });
-      }
-    }
-  };
-
-  const handleCreateOrder = (newOrderData) => {
-    const nextId = newOrderData.id || crmRepository.resolveNextOrderId(orders);
-    const today = getTodayISO();
-    const now = new Date().toISOString();
-
-    // Dynamically link or auto-register customer party
-    const partyName = (newOrderData.customerName || '').trim();
-    let resolvedCustomerId = newOrderData.customerId;
-    const existingCust = customers.find(
-      (c) =>
-        c.id === resolvedCustomerId ||
-        (partyName && c.name.trim().toLowerCase() === partyName.toLowerCase())
-    );
-
-    if (existingCust) {
-      resolvedCustomerId = existingCust.id;
-    } else if (partyName) {
-      resolvedCustomerId = `cust-${Date.now()}`;
-      setCustomers((prev) => [
-        ...prev,
-        {
-          id: resolvedCustomerId,
-          name: partyName,
-          contactPerson: newOrderData.orderPlacedBy || 'Primary Contact',
-          email: `${partyName.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@client.in`,
-          phone: '+91 98000 00000',
-          city: 'India',
-          segment: 'Apparel Partner',
-          portalEnabled: true,
-        },
-      ]);
-      recordActivity('customer_added', `Auto-registered party ${partyName}`, resolvedCustomerId);
-    }
-
-    // Dynamically match cutting master to staff member if applicable
-    let resolvedStaffId = newOrderData.assignedStaffId;
-    if (!resolvedStaffId && newOrderData.cuttingMaster) {
-      const matchedStaff = staffList.find(
-        (s) => s.name.trim().toLowerCase() === newOrderData.cuttingMaster.trim().toLowerCase()
-      );
-      if (matchedStaff) resolvedStaffId = matchedStaff.id;
-    }
-
-    setOrders((prev) => [
-      {
-        createdAt: today,
-        updatedAt: now,
-        attentionFlag: false,
-        attentionReason: '',
-        internalNotes: '',
-        customerNote: 'Order received and queued for production.',
-        ...newOrderData,
-        id: nextId,
-        customerId: resolvedCustomerId,
-        assignedStaffId: resolvedStaffId || staffList[0]?.id || '',
-      },
-      ...prev,
-    ]);
-    recordActivity(
-      'order_created',
-      `Booked ${nextId} (${newOrderData.productType || 'Garment'} · ${newOrderData.totalQty || 0} pcs) for ${partyName || 'Customer'}`,
-      nextId
-    );
-    recordAuditLog({
-      category: 'Orders',
-      actionType: 'order_created',
-      actionLabel: 'Created new order',
-      crmSection: 'New Order',
-      partyName: partyName || 'Customer',
-      orderNumber: nextId,
-      previousValue: null,
-      newValue: `${newOrderData.totalQty || 0} pcs · ${newOrderData.title || newOrderData.productType || 'Garment'}`,
-      description: `Created order ${nextId} for ${partyName || 'Customer'}.`,
-    });
-  };
-
-  const handleDeleteOrder = (orderId) => {
-    releaseTableForOrder(orderId);
-    setOrders((prev) => prev.filter((o) => o.id !== orderId));
-    recordActivity('order_deleted', `Deleted order ${orderId}`, orderId);
-  };
-
-  const handleMarkDispatched = (orderId, pendingMedia = {}) => {
-    const order = orders.find((o) => o.id === orderId);
-    if (!order) return;
-    const now = new Date().toISOString();
-    const customer = customers.find((c) => c.id === order.customerId);
-    const currentStage = stages.find((s) => s.id === order.stageId);
-    const existingHistory = Array.isArray(order.stageHistory) ? order.stageHistory : [];
-    const dispatchEntry = {
-      stageId: currentStage?.id || 'stg-dispatch',
-      stageName: currentStage?.name || 'Dispatch',
-      status: 'Completed',
-      completedAt: now,
-    };
-
-    const resolvedImages =
-      Array.isArray(pendingMedia.images) && pendingMedia.images.length > 0
-        ? pendingMedia.images
-        : Array.isArray(order.images) && order.images.length > 0
-        ? order.images
-        : order.designImage
-        ? [
-            {
-              imageId: `img-${order.id}`,
-              label: order.designImageName || 'Order Design',
-              mimeType: 'image/*',
-              url: order.designImage,
-              uploadedAt: now,
-            },
-          ]
-        : [];
-
-    const resolvedDocuments =
-      Array.isArray(pendingMedia.documents)
-        ? pendingMedia.documents
-        : Array.isArray(order.documents)
-        ? order.documents
-        : [];
-
-    const archivedRecord = {
-      ...order,
-      ...pendingMedia,
-      orderId: order.orderId || order.id,
-      orderNumber: order.orderNumber || order.id,
-      billNumber: order.billNumber || order.billNo || null,
-      partyName: order.partyName || order.customerName,
-      customerPhone: order.customerPhone || customer?.phone || '',
-      orderCreatedAt: order.orderCreatedAt || order.createdAt,
-      dispatchedAt: now,
-      isDispatched: true,
-      items:
-        Array.isArray(order.items) && order.items.length > 0
-          ? order.items.map((item) => ({
-              ...item,
-              category: item.category || order.productType || 'Garment',
-              specs: item.specs || order.title,
-            }))
-          : [
-              {
-                name: order.title || order.productType || 'Garment Order',
-                category: order.productType || 'Garment',
-                qty: order.totalQty,
-                specs: order.title,
-              },
-            ],
-      images: resolvedImages,
-      documents: resolvedDocuments,
-      stageHistory: [...existingHistory, dispatchEntry],
-    };
-
-    releaseTableForOrder(orderId);
-    setArchivedOrders((prev) => [archivedRecord, ...prev.filter((a) => a.id !== orderId)]);
-    setOrders((prev) => prev.filter((o) => o.id !== orderId));
-    recordActivity(
-      'order_dispatched',
-      `Dispatched ${order.customerName} (${order.id}) to Order History`,
-      orderId
-    );
-    recordAuditLog({
-      category: 'Orders',
-      actionType: 'order_dispatched',
-      actionLabel: 'Order marked as Dispatched',
-      crmSection: 'Order History',
-      partyName: order.customerName,
-      orderNumber: order.id,
-      previousValue: currentStage?.name || 'Dispatch',
-      newValue: 'Dispatched · Archived',
-      description: `Marked ${order.customerName} (${order.id}) as Dispatched and archived to Order History.`,
-    });
-  };
-
-  // Cutting Table Assignment & Progress Controls
-  const handleAssignCuttingTable = (orderId, tableId) => {
-    const targetTable = cuttingTables.find((t) => t.id === tableId);
-    const order = orders.find((o) => o.id === orderId);
-    if (
-      !targetTable ||
-      !order ||
-      !targetTable.isActive ||
-      targetTable.status !== CUTTING_TABLE_STATUSES.AVAILABLE ||
-      targetTable.assignedOrderId ||
-      order.cuttingTableId
-    ) {
-      return;
-    }
-
-    const now = new Date().toISOString();
-    setCuttingTables((prev) =>
-      prev.map((t) =>
-        t.id === tableId
-          ? {
-              ...t,
-              status: CUTTING_TABLE_STATUSES.OCCUPIED,
-              assignedOrderId: orderId,
-              assignedAt: now,
-              startedAt: null,
-            }
-          : t
-      )
-    );
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              cuttingTableId: tableId,
-              cuttingStatus: CUTTING_PROGRESS_STATUSES.PENDING,
-              cuttingAssignedAt: now,
-              cuttingStartedAt: null,
-              updatedAt: now,
-            }
-          : o
-      )
-    );
-    recordActivity(
-      'cutting_assigned',
-      `Assigned ${order.customerName} (${order.id}) to ${targetTable.name}`,
-      orderId
-    );
-    recordAuditLog({
-      category: 'Cutting Tables',
-      actionType: 'cutting_table_assigned',
-      actionLabel: 'Assigned cutting table',
-      crmSection: 'Collection Line',
-      partyName: order.customerName,
-      orderNumber: order.id,
-      previousValue: 'Unassigned (Collection Line)',
-      newValue: `${targetTable.name} (Occupied)`,
-      description: `Assigned ${order.customerName} (${order.id}) to ${targetTable.name}.`,
-    });
-  };
-
-  const handleReassignCuttingTable = (orderId, newTableId) => {
-    const newTable = cuttingTables.find((t) => t.id === newTableId);
-    const order = orders.find((o) => o.id === orderId);
-    if (
-      !newTable ||
-      !order ||
-      !newTable.isActive ||
-      newTable.status !== CUTTING_TABLE_STATUSES.AVAILABLE ||
-      newTable.assignedOrderId
-    ) {
-      return;
-    }
-
-    const oldTable = cuttingTables.find(
-      (t) => t.assignedOrderId === orderId || t.id === order.cuttingTableId
-    );
-    const now = new Date().toISOString();
-    const isPaused = order.cuttingStatus === CUTTING_PROGRESS_STATUSES.PAUSED;
-    const nextTableStatus = isPaused
-      ? CUTTING_TABLE_STATUSES.PAUSED
-      : CUTTING_TABLE_STATUSES.OCCUPIED;
-    const preservedStart = order.cuttingStartedAt || oldTable?.startedAt || null;
-
-    setCuttingTables((prev) =>
-      prev.map((t) => {
-        if (oldTable && t.id === oldTable.id) {
-          return {
-            ...t,
-            status: CUTTING_TABLE_STATUSES.AVAILABLE,
-            assignedOrderId: null,
-            assignedAt: null,
-            startedAt: null,
-          };
-        }
-        if (t.id === newTableId) {
-          return {
-            ...t,
-            status: nextTableStatus,
-            assignedOrderId: orderId,
-            assignedAt: now,
-            startedAt: preservedStart,
-          };
-        }
-        return t;
-      })
-    );
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              cuttingTableId: newTableId,
-              cuttingAssignedAt: now,
-              updatedAt: now,
-            }
-          : o
-      )
-    );
-    recordActivity(
-      'cutting_reassigned',
-      `Reassigned ${order.customerName} (${order.id}) from ${oldTable?.name || 'previous table'} to ${newTable.name}`,
-      orderId
-    );
-    recordAuditLog({
-      category: 'Cutting Tables',
-      actionType: 'cutting_table_reassigned',
-      actionLabel: 'Reassigned cutting table',
-      crmSection: 'Cutting Tables',
-      partyName: order.customerName,
-      orderNumber: order.id,
-      previousValue: oldTable?.name || 'Previous Table',
-      newValue: newTable.name,
-      description: `Reassigned ${order.customerName} (${order.id}) from ${oldTable?.name || 'previous table'} to ${newTable.name}.`,
-    });
-  };
-
-  const handleStartCutting = (orderId) => {
-    const order = orders.find((o) => o.id === orderId);
-    if (!order) return;
-    const now = new Date().toISOString();
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              cuttingStatus: CUTTING_PROGRESS_STATUSES.IN_PROGRESS,
-              cuttingStartedAt: now,
-              updatedAt: now,
-            }
-          : o
-      )
-    );
-    setCuttingTables((prev) =>
-      prev.map((t) =>
-        t.assignedOrderId === orderId
-          ? { ...t, status: CUTTING_TABLE_STATUSES.OCCUPIED, startedAt: now }
-          : t
-      )
-    );
-    recordActivity('cutting_started', `Started cutting for ${order.customerName} (${order.id})`, orderId);
-  };
-
-  const handlePauseCutting = (orderId) => {
-    const order = orders.find((o) => o.id === orderId);
-    if (!order) return;
-    const now = new Date().toISOString();
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? { ...o, cuttingStatus: CUTTING_PROGRESS_STATUSES.PAUSED, updatedAt: now }
-          : o
-      )
-    );
-    setCuttingTables((prev) =>
-      prev.map((t) =>
-        t.assignedOrderId === orderId ? { ...t, status: CUTTING_TABLE_STATUSES.PAUSED } : t
-      )
-    );
-    recordActivity('cutting_paused', `Paused cutting for ${order.customerName} (${order.id})`, orderId);
-  };
-
-  const handleResumeCutting = (orderId) => {
-    const order = orders.find((o) => o.id === orderId);
-    if (!order) return;
-    const now = new Date().toISOString();
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? { ...o, cuttingStatus: CUTTING_PROGRESS_STATUSES.IN_PROGRESS, updatedAt: now }
-          : o
-      )
-    );
-    setCuttingTables((prev) =>
-      prev.map((t) =>
-        t.assignedOrderId === orderId ? { ...t, status: CUTTING_TABLE_STATUSES.OCCUPIED } : t
-      )
-    );
-    recordActivity('cutting_resumed', `Resumed cutting for ${order.customerName} (${order.id})`, orderId);
-  };
-
-  const handleCompleteCutting = (orderId) => {
-    const order = orders.find((o) => o.id === orderId);
-    if (!order) return;
-    const now = new Date().toISOString();
-    const currentIdx = stages.findIndex((s) => s.id === order.stageId);
-    const nextStage = currentIdx >= 0 ? stages[currentIdx + 1] : null;
-    const assignedTable = cuttingTables.find((t) => t.assignedOrderId === orderId);
-
-    releaseTableForOrder(orderId);
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              cuttingStatus: CUTTING_PROGRESS_STATUSES.COMPLETED,
-              cuttingTableId: null,
-              cuttingCompletedAt: now,
-              stageHistory: appendStageCompletion(o, o.stageId, now),
-              stageId: nextStage ? nextStage.id : o.stageId,
-              customerNote: nextStage
-                ? `Cutting completed. Order moved to ${nextStage.name} stage.`
-                : o.customerNote,
-              updatedAt: now,
-            }
-          : o
-      )
-    );
-    recordActivity(
-      'cutting_completed',
-      `Completed cutting for ${order.customerName} (${order.id})${assignedTable ? ` on ${assignedTable.name}` : ''}${nextStage ? ` → ${nextStage.name}` : ''}`,
-      orderId
-    );
-    recordAuditLog({
-      category: 'Cutting Tables',
-      actionType: 'cutting_completed',
-      actionLabel: 'Completed cutting & released table',
-      crmSection: 'Cutting Tables',
-      partyName: order.customerName,
-      orderNumber: order.id,
-      previousValue: `${assignedTable?.name || 'Table'} · In Progress`,
-      newValue: `Completed${nextStage ? ` → ${nextStage.name}` : ''}`,
-      description: `Completed cutting for ${order.customerName} (${order.id}) and released ${assignedTable?.name || 'table'}.`,
-    });
-  };
-
-  // Cutting Table Settings (Admin)
-  const handleAddCuttingTable = (name) => {
-    const trimmed = (name || '').trim();
-    if (!trimmed) return;
-    const nextNum = cuttingTables.reduce((max, t) => Math.max(max, t.tableNumber || 0), 0) + 1;
-    const id = `tbl-${Date.now()}`;
-    setCuttingTables((prev) => [
-      ...prev,
-      {
-        id,
-        name: trimmed,
-        tableNumber: nextNum,
-        isActive: true,
-        status: CUTTING_TABLE_STATUSES.AVAILABLE,
-        assignedOrderId: null,
-        assignedAt: null,
-        startedAt: null,
-      },
-    ]);
-    recordActivity('table_added', `Added cutting table ${trimmed}`, id);
-  };
-
-  const handleRenameCuttingTable = (tableId, name) => {
-    const trimmed = (name || '').trim();
-    if (!trimmed) return;
-    setCuttingTables((prev) =>
-      prev.map((t) => (t.id === tableId ? { ...t, name: trimmed } : t))
-    );
-    recordActivity('table_renamed', `Renamed cutting table to ${trimmed}`, tableId);
-  };
-
-  const handleToggleCuttingTableActive = (tableId) => {
-    const target = cuttingTables.find((t) => t.id === tableId);
-    if (!target || target.assignedOrderId) return;
-    setCuttingTables((prev) =>
-      prev.map((t) =>
-        t.id === tableId
-          ? {
-              ...t,
-              isActive: !t.isActive,
-              status: !t.isActive ? CUTTING_TABLE_STATUSES.AVAILABLE : t.status,
-            }
-          : t
-      )
-    );
-    recordActivity(
-      'table_updated',
-      `${target.isActive ? 'Deactivated' : 'Activated'} ${target.name}`,
-      tableId
-    );
-  };
-
-  const handleSetCuttingTableStatus = (tableId, nextStatus) => {
-    const target = cuttingTables.find((t) => t.id === tableId);
-    if (!target || target.assignedOrderId) return;
-    if (
-      nextStatus !== CUTTING_TABLE_STATUSES.AVAILABLE &&
-      nextStatus !== CUTTING_TABLE_STATUSES.MAINTENANCE
-    ) {
-      return;
-    }
-    setCuttingTables((prev) =>
-      prev.map((t) => (t.id === tableId ? { ...t, status: nextStatus } : t))
-    );
-    recordActivity('table_status', `Set ${target.name} status to ${nextStatus}`, tableId);
-  };
-
-  // Customer & Staff mutations
-  const handleAddCustomer = (cust) => {
-    const id = `cust-${Date.now()}`;
-    setCustomers((prev) => [...prev, { id, ...cust }]);
-    recordActivity('customer_added', `Added customer ${cust.name}`, id);
-  };
-
-  const handleUpdateCustomer = (customerId, patch) => {
-    setCustomers((prev) => prev.map((c) => (c.id === customerId ? { ...c, ...patch } : c)));
-    recordActivity('customer_updated', `Updated customer record`, customerId);
-  };
-
-  const handleAddStaff = (member) => {
-    const id = `stf-${Date.now()}`;
-    setStaffList((prev) => [...prev, { id, ...member }]);
-    recordActivity('staff_added', `Added staff member ${member.name}`, id);
-  };
-
-  const handleUpdateStaff = (staffId, patch) => {
-    setStaffList((prev) => prev.map((s) => (s.id === staffId ? { ...s, ...patch } : s)));
-    recordActivity('staff_updated', `Updated staff member status`, staffId);
-  };
-
-  // Stage workflow mutations (Admin only)
-  const handleAddStage = (name, description) => {
-    const id = `stg-${Date.now()}`;
-    setStages((prev) => [...prev, { id, name, description }]);
-  };
-
-  const handleRenameStage = (id, name, description) => {
-    setStages((prev) => prev.map((s) => (s.id === id ? { ...s, name, description } : s)));
-  };
-
-  const handleMoveStageOrder = (index, direction) => {
-    const target = index + direction;
-    if (target < 0 || target >= stages.length) return;
-    const copy = [...stages];
-    const [moved] = copy.splice(index, 1);
-    copy.splice(target, 0, moved);
-    setStages(copy);
-  };
-
-  const handleDeleteStage = (stageId) => {
-    const idx = stages.findIndex((s) => s.id === stageId);
-    const remaining = stages.filter((s) => s.id !== stageId);
-    const fallbackStage = remaining[Math.max(0, idx - 1)] || remaining[0];
-    setStages(remaining);
-    if (fallbackStage) {
-      setOrders((prev) =>
-        prev.map((o) => (o.stageId === stageId ? { ...o, stageId: fallbackStage.id } : o))
-      );
-    }
-  };
-
-  const handleResetStages = () => {
-    const validIds = new Set(DEFAULT_STAGES.map((s) => s.id));
-    setStages(DEFAULT_STAGES);
-    setOrders((prev) =>
-      prev.map((o) =>
-        validIds.has(o.stageId) ? o : { ...o, stageId: DEFAULT_STAGES[0].id }
-      )
-    );
-  };
-
-  const handleResetDemo = () => {
-    const fresh = crmRepository.resetState();
-    setStages(fresh.stages);
-    setGarmentSizes(fresh.garmentSizes || GARMENT_SIZES);
-    setOrders(fresh.orders);
-    setCustomers(fresh.customers);
-    setStaffList(fresh.staffList);
-    setCuttingTables(fresh.cuttingTables || []);
-    setArchivedOrders(fresh.archivedOrders || []);
-    setAuditLogs(fresh.auditLogs || []);
-    setFactorySettings(fresh.factorySettings);
-    setActivityLog(fresh.activityLog);
-    setSearchQuery('');
-    setSelectedOrderId(null);
   };
 
   const handleTriggerNewOrder = () => {
     setActivePage('new-order');
   };
 
+  if (authLoading) {
+    return (
+      <div
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 12,
+          background: 'var(--color-bg-page)',
+          color: 'var(--color-ink-secondary)',
+          fontSize: 14,
+          fontWeight: 600,
+        }}
+      >
+        <div
+          style={{
+            width: 32,
+            height: 32,
+            borderRadius: '9999px',
+            border: '3px solid var(--color-blue-border)',
+            borderTopColor: 'var(--color-blue-primary)',
+            animation: 'spin 0.8s linear infinite',
+          }}
+        />
+        <span>Connecting to AthleitPRO Workspace...</span>
+        <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+      </div>
+    );
+  }
+
   if (!user) {
-    return <LoginPage onLogin={handleLogin} />;
+    return (
+      <LoginPage
+        onLogin={handleLogin}
+        externalError={authError}
+        firebaseConfigured={isFirebaseConfigured()}
+      />
+    );
   }
 
   const attentionCount = orders.filter((o) => o.attentionFlag).length;
@@ -873,8 +484,8 @@ export function App() {
   const collectionLineCount = orders.filter(
     (o) => o.stageId === cuttingStageId && !o.cuttingTableId
   ).length;
+  const unreadMessagesCount = customerMessages.filter((m) => m.status === 'new').length;
 
-  // Build role-scoped navigation with sections
   let navItems = [];
   if (user.role === 'admin') {
     navItems = [
@@ -886,6 +497,7 @@ export function App() {
       { id: 'stages', label: 'Workflow Stages', icon: GitBranch, section: 'PRODUCTION' },
       { id: 'order-history', label: 'Order History', icon: History, section: 'RECORDS' },
       { id: 'customers', label: 'Customers', icon: Users, section: 'PEOPLE' },
+      { id: 'messages', label: 'Messages', icon: MessageSquare, section: 'PEOPLE', badge: unreadMessagesCount },
       { id: 'staff', label: 'Staff', icon: UserCheck, section: 'PEOPLE' },
       { id: 'reports', label: 'Reports', icon: BarChart3, section: 'INSIGHTS' },
       { id: 'audit-trail', label: 'Audit Trail', icon: ShieldCheck, section: 'INSIGHTS' },
@@ -914,7 +526,10 @@ export function App() {
       user={user}
       navItems={navItems}
       activePage={currentNav.id}
-      onNavigate={setActivePage}
+      onNavigate={(page) => {
+        setActionError('');
+        setActivePage(page);
+      }}
       pageTitle={currentNav.label}
       searchQuery={searchQuery}
       onSearchChange={setSearchQuery}
@@ -926,8 +541,54 @@ export function App() {
       }
       onLogout={handleLogout}
       onNewOrder={handleTriggerNewOrder}
-      onResetDemo={handleResetDemo}
     >
+      {workspaceError && (
+        <div className="ui-alert ui-alert--error" role="alert" style={{ marginBottom: 14 }}>
+          <AlertCircle size={17} style={{ flexShrink: 0, marginTop: 1 }} />
+          <span>{workspaceError}</span>
+        </div>
+      )}
+
+      {actionError && (
+        <div
+          className="ui-alert ui-alert--error"
+          role="alert"
+          style={{
+            marginBottom: 14,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <AlertCircle size={17} style={{ flexShrink: 0 }} />
+            <span>{actionError}</span>
+          </span>
+          <button
+            type="button"
+            className="ui-icon-btn"
+            onClick={() => setActionError('')}
+            aria-label="Dismiss error"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+
+      {workspaceLoading && orders.length === 0 ? (
+        <div
+          style={{
+            padding: '56px 20px',
+            textAlign: 'center',
+            color: 'var(--color-ink-secondary)',
+            fontSize: 14,
+            fontWeight: 500,
+          }}
+        >
+          Syncing live factory workspace...
+        </div>
+      ) : (
         <div key={currentNav.id} className="page-transition">
           {currentNav.id === 'new-order' && user.role === 'admin' && (
             <NewOrderView
@@ -936,10 +597,7 @@ export function App() {
               staffList={staffList}
               stages={stages}
               garmentSizes={garmentSizes}
-              onCreateOrder={(data) => {
-                handleCreateOrder(data);
-                setActivePage('orders');
-              }}
+              onCreateOrder={handleCreateOrder}
               onCancel={() => setActivePage('orders')}
             />
           )}
@@ -970,7 +628,6 @@ export function App() {
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               onSelectOrder={(o) => setSelectedOrderId(o.id)}
-              onCreateOrder={handleCreateOrder}
               onNewOrderPage={handleTriggerNewOrder}
             />
           )}
@@ -1025,6 +682,9 @@ export function App() {
               archivedOrders={archivedOrders}
               customers={customers}
               globalSearchQuery={searchQuery}
+              loading={archiveLoading}
+              error={archiveError}
+              onScopeChange={setArchiveScope}
             />
           )}
 
@@ -1038,6 +698,15 @@ export function App() {
               onUpdateCustomer={handleUpdateCustomer}
               onSelectOrder={(o) => setSelectedOrderId(o.id)}
               onNewOrder={handleTriggerNewOrder}
+            />
+          )}
+
+          {currentNav.id === 'messages' && user.role === 'admin' && (
+            <CustomerMessagesView
+              messages={customerMessages}
+              globalSearchQuery={searchQuery}
+              onMarkReviewed={handleMarkMessageReviewed}
+              onSelectOrderById={handleSelectOrderById}
             />
           )}
 
@@ -1068,6 +737,9 @@ export function App() {
               staffList={staffList}
               currentUser={user}
               globalSearchQuery={searchQuery}
+              hasMore={hasMoreAuditLogs}
+              loadingMore={loadingMoreAudit}
+              onLoadMore={handleLoadMoreAuditLogs}
             />
           )}
 
@@ -1089,20 +761,13 @@ export function App() {
               factorySettings={factorySettings}
               garmentSizes={garmentSizes}
               cuttingTables={cuttingTables}
-              onUpdateFactorySettings={setFactorySettings}
-              onUpdateSizes={(nextSizes) => {
-                setGarmentSizes(nextSizes);
-                recordActivity('sizes_updated', `Updated garment sizes (${nextSizes.length} sizes)`);
-              }}
-              onResetSizes={() => {
-                setGarmentSizes(GARMENT_SIZES);
-                recordActivity('sizes_updated', 'Reset garment sizes to defaults');
-              }}
+              onUpdateFactorySettings={handleUpdateFactorySettings}
+              onUpdateSizes={handleUpdateSizes}
+              onResetSizes={handleResetSizes}
               onAddCuttingTable={handleAddCuttingTable}
               onRenameCuttingTable={handleRenameCuttingTable}
               onToggleCuttingTableActive={handleToggleCuttingTableActive}
               onSetCuttingTableStatus={handleSetCuttingTableStatus}
-              onResetDemo={handleResetDemo}
             />
           )}
 
@@ -1116,6 +781,7 @@ export function App() {
             userRole={user.role}
             onClose={() => setSelectedOrderId(null)}
             onUpdateOrder={handleUpdateOrder}
+            onMoveOrderStage={handleMoveOrderStage}
             onDeleteOrder={handleDeleteOrder}
             onAssignCuttingTable={handleAssignCuttingTable}
             onReassignCuttingTable={handleReassignCuttingTable}
@@ -1126,6 +792,7 @@ export function App() {
             onMarkDispatched={handleMarkDispatched}
           />
         </div>
+      )}
     </AppShell>
   );
 }

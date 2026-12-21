@@ -1,45 +1,72 @@
-import {
-  DEFAULT_STAGES,
-  GARMENT_SIZES,
-  INITIAL_CUSTOMERS,
-  INITIAL_STAFF,
-  INITIAL_ORDERS,
-  INITIAL_FACTORY_SETTINGS,
-  INITIAL_CUTTING_TABLES,
-} from '../data/demoData';
-import { INITIAL_ARCHIVED_ORDERS } from '../data/orderHistoryData';
-import { INITIAL_AUDIT_LOGS } from '../data/auditTrailData';
+import { MEDIA_LIMITS } from '../../../../shared/constants.js';
 
-/**
- * Backend-ready CRM Repository.
- *
- * Currently backed by localStorage so the app works offline and persists across reloads.
- * When connecting to a real backend/database (REST API, PostgreSQL, Firebase, etc.),
- * replace the storage adapter methods below with HTTP/SDK calls while keeping the
- * exact same domain contract for all React components.
- */
-const STORAGE_KEY = 'athelitpro_crm_state_v7';
+export const IST_TIMEZONE = 'Asia/Kolkata';
 
-export function getTodayISO() {
-  return new Date().toISOString().slice(0, 10);
+export function getTodayISO(date = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: IST_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
 }
 
-export function addDaysFromTodayISO(days) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+export function addDaysFromTodayISO(days, baseDate = new Date()) {
+  const todayIst = getTodayISO(baseDate);
+  const utcMidnight = new Date(`${todayIst}T00:00:00.000Z`);
+  utcMidnight.setUTCDate(utcMidnight.getUTCDate() + Number(days || 0));
+  return utcMidnight.toISOString().slice(0, 10);
 }
 
-export function getTimeGreeting() {
-  const hr = new Date().getHours();
+export function getTimeGreeting(date = new Date()) {
+  const hourStr = new Intl.DateTimeFormat('en-US', {
+    timeZone: IST_TIMEZONE,
+    hour: 'numeric',
+    hour12: false,
+  }).format(date);
+  const hr = Number.parseInt(hourStr, 10);
   if (hr < 12) return 'Good morning';
   if (hr < 17) return 'Good afternoon';
   return 'Good evening';
 }
 
+export function safeMediaUrl(rawUrl, { allowBlob = false } = {}) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith('javascript:') ||
+    lower.startsWith('vbscript:') ||
+    lower.startsWith('data:') ||
+    lower.startsWith('file:')
+  ) {
+    return null;
+  }
+  if (lower.startsWith('blob:')) {
+    return allowBlob ? trimmed : null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') return trimmed;
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+    ) {
+      return trimmed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function isCuttingStage(stage) {
   if (!stage) return false;
-  return stage.id === 'stg-cutting' || String(stage.name || '').trim().toLowerCase() === 'cutting';
+  return (
+    stage.id === 'stg-cutting' ||
+    String(stage.name || '').trim().toLowerCase() === 'cutting'
+  );
 }
 
 export function getCuttingStageId(stages = []) {
@@ -52,11 +79,12 @@ export function matchesOrderSearch(order, query, customers = []) {
   const q = query.trim().toLowerCase();
   const qDigits = q.replace(/\D/g, '');
   const customer = customers.find((c) => c.id === order.customerId);
-  const phone = (customer?.phone || '').toLowerCase();
+  const phone = (order.customerPhone || customer?.phone || '').toLowerCase();
   const phoneDigits = phone.replace(/\D/g, '');
 
   return (
     (order.customerName || '').toLowerCase().includes(q) ||
+    (order.partyName || '').toLowerCase().includes(q) ||
     (order.id || '').toLowerCase().includes(q) ||
     (order.billNo || '').toLowerCase().includes(q) ||
     (order.title || '').toLowerCase().includes(q) ||
@@ -72,7 +100,8 @@ export function formatDateTime(iso) {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return String(iso);
-  return d.toLocaleString([], {
+  return d.toLocaleString('en-IN', {
+    timeZone: IST_TIMEZONE,
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -80,96 +109,35 @@ export function formatDateTime(iso) {
   });
 }
 
-function createDefaultState() {
-  return {
-    stages: DEFAULT_STAGES,
-    garmentSizes: GARMENT_SIZES,
-    orders: INITIAL_ORDERS,
-    customers: INITIAL_CUSTOMERS,
-    staffList: INITIAL_STAFF,
-    cuttingTables: INITIAL_CUTTING_TABLES,
-    archivedOrders: INITIAL_ARCHIVED_ORDERS,
-    auditLogs: INITIAL_AUDIT_LOGS,
-    factorySettings: INITIAL_FACTORY_SETTINGS,
-    activityLog: [
-      {
-        id: 'act-init-1',
-        type: 'system',
-        actor: 'System',
-        message: 'CRM workspace initialized with live factory records.',
-        timestamp: new Date().toISOString(),
-      },
-    ],
-  };
+export function validateMediaFile(file, kind) {
+  if (!file) {
+    return 'No file selected.';
+  }
+  const mime = String(file.type || '').toLowerCase();
+  if (kind === 'image') {
+    if (!MEDIA_LIMITS.IMAGE_MIME_TYPES.includes(mime)) {
+      return `"${file.name}" is not a supported image type. Use PNG, JPEG, or WebP.`;
+    }
+    if (file.size > MEDIA_LIMITS.IMAGE_MAX_BYTES) {
+      return `"${file.name}" exceeds the 5 MB image upload limit.`;
+    }
+    return null;
+  }
+  if (kind === 'pdf') {
+    const isPdfMime = MEDIA_LIMITS.PDF_MIME_TYPES.includes(mime);
+    const isPdfExt = String(file.name || '').toLowerCase().endsWith('.pdf');
+    if (!isPdfMime && !isPdfExt) {
+      return `"${file.name}" must be a PDF document.`;
+    }
+    if (file.size > MEDIA_LIMITS.PDF_MAX_BYTES) {
+      return `"${file.name}" exceeds the 10 MB PDF upload limit.`;
+    }
+    return null;
+  }
+  return 'Unsupported upload type.';
 }
 
 export const crmRepository = {
-  loadState() {
-    const fallback = createDefaultState();
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return fallback;
-      const parsed = JSON.parse(raw);
-      return {
-        stages: Array.isArray(parsed.stages) && parsed.stages.length ? parsed.stages : fallback.stages,
-        garmentSizes:
-          Array.isArray(parsed.garmentSizes) && parsed.garmentSizes.length
-            ? parsed.garmentSizes
-            : fallback.garmentSizes,
-        orders: Array.isArray(parsed.orders) ? parsed.orders : fallback.orders,
-        customers: Array.isArray(parsed.customers) ? parsed.customers : fallback.customers,
-        staffList: Array.isArray(parsed.staffList) ? parsed.staffList : fallback.staffList,
-        cuttingTables:
-          Array.isArray(parsed.cuttingTables) && parsed.cuttingTables.length
-            ? parsed.cuttingTables
-            : fallback.cuttingTables,
-        archivedOrders: Array.isArray(parsed.archivedOrders)
-          ? parsed.archivedOrders
-          : fallback.archivedOrders,
-        auditLogs: Array.isArray(parsed.auditLogs)
-          ? parsed.auditLogs
-          : fallback.auditLogs,
-        factorySettings: parsed.factorySettings || fallback.factorySettings,
-        activityLog: Array.isArray(parsed.activityLog) ? parsed.activityLog : fallback.activityLog,
-      };
-    } catch {
-      return fallback;
-    }
-  },
-
-  saveState(state) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota exceeded errors
-    }
-  },
-
-  resetState() {
-    const fresh = createDefaultState();
-    this.saveState(fresh);
-    return fresh;
-  },
-
-  buildActivityEntry({ type, actor, message, entityId = null }) {
-    return {
-      id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      type,
-      actor: actor || 'Factory Admin',
-      message,
-      entityId,
-      timestamp: new Date().toISOString(),
-    };
-  },
-
-  resolveNextOrderId(orders) {
-    const maxNum = orders.reduce((max, o) => {
-      const n = parseInt(String(o.id || '').replace(/\D/g, ''), 10);
-      return Number.isNaN(n) ? max : Math.max(max, n);
-    }, 2400);
-    return `ORD-${maxNum + 1}`;
-  },
-
   exportArchivedOrdersCSV(records = [], filename = 'athelitpro-order-history.csv') {
     const escapeCell = (val) => {
       const str = String(val ?? '');
@@ -195,11 +163,16 @@ export const crmRepository = {
 
     const rows = records.map((o) => {
       const d = o.dispatchedAt ? new Date(o.dispatchedAt) : null;
-      const dispatchDate = d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : '';
-      const dispatchTime =
-        d && !Number.isNaN(d.getTime())
-          ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          : '';
+      const validDispatch = d && !Number.isNaN(d.getTime());
+      const dispatchDate =
+        o.dispatchDateKey || (validDispatch ? getTodayISO(d) : '');
+      const dispatchTime = validDispatch
+        ? d.toLocaleTimeString('en-IN', {
+            timeZone: IST_TIMEZONE,
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : '';
       const products =
         Array.isArray(o.items) && o.items.length > 0
           ? o.items.map((i) => `${i.name} (${i.qty})`).join('; ')
@@ -235,7 +208,10 @@ export const crmRepository = {
     URL.revokeObjectURL(url);
   },
 
-  exportArchivedOrdersPDF(records = [], reportTitle = 'AthleitPRO — Order History Report') {
+  exportArchivedOrdersPDF(
+    records = [],
+    reportTitle = 'AthleitPRO — Order History Report'
+  ) {
     const win = window.open('', '_blank', 'width=960,height=720');
     if (!win) return false;
 
@@ -252,7 +228,8 @@ export const crmRepository = {
         const d = o.dispatchedAt ? new Date(o.dispatchedAt) : null;
         const dispatchStr =
           d && !Number.isNaN(d.getTime())
-            ? d.toLocaleString([], {
+            ? d.toLocaleString('en-IN', {
+                timeZone: IST_TIMEZONE,
                 year: 'numeric',
                 month: 'short',
                 day: 'numeric',

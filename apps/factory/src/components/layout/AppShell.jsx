@@ -15,7 +15,6 @@ export function AppShell({
   showSearch = true,
   onLogout,
   onNewOrder,
-  onResetDemo,
   children,
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);

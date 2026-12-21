@@ -1,0 +1,39 @@
+# Dependencies & build output
+node_modules/
+dist/
+build/
+apps/*/dist/
+coverage/
+
+# Environment variables (never commit real Firebase or server secrets)
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Firebase service account / Admin SDK key files
+service-account*.json
+*service-account*.json
+*firebase-adminsdk*.json
+
+# Firebase CLI cache, emulator exports & debug logs
+.firebase/
+backend/.firebase/
+backend/emulator-data/
+emulator-data/
+firebase-debug.log
+firebase-debug.*.log
+firestore-debug.log
+ui-debug.log
+pubsub-debug.log
+database-debug.log
+*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+

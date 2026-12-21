@@ -5,7 +5,7 @@ import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Badge } from '../components/ui/Badge';
 import { StageProgress } from '../components/ui/StageProgress';
-import { matchesOrderSearch } from '../services/crmRepository';
+import { matchesOrderSearch, safeMediaUrl } from '../services/crmRepository';
 
 export function OrdersView({
   user,
@@ -155,6 +155,7 @@ export function OrdersView({
                       .join('')
                       .slice(0, 2)
                       .toUpperCase();
+                    const safeThumbUrl = safeMediaUrl(order.designImage);
 
                     return (
                       <button
@@ -165,9 +166,9 @@ export function OrdersView({
                       >
                         <div className="ord-card__identity">
                           <span className="ord-card__thumb" aria-hidden="true" style={{ overflow: 'hidden' }}>
-                            {order.designImage ? (
+                            {safeThumbUrl ? (
                               <img
-                                src={order.designImage}
+                                src={safeThumbUrl}
                                 alt=""
                                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                               />

@@ -17,7 +17,7 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Badge } from '../components/ui/Badge';
-import { AUDIT_CATEGORIES } from '../data/auditTrailData';
+import { AUDIT_CATEGORIES } from '../../../../shared/constants';
 import { AuditDetailDrawer, getAuditCategoryTone } from '../components/audit/AuditDetailDrawer';
 import { formatDateTime } from '../services/crmRepository';
 
@@ -47,6 +47,9 @@ export function AuditTrailView({
   staffList = [],
   currentUser,
   globalSearchQuery = '',
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
 }) {
   const [localSearch, setLocalSearch] = useState('');
   const [filterStaffId, setFilterStaffId] = useState('all');
@@ -139,7 +142,7 @@ export function AuditTrailView({
         <div>
           <h1 className="cmd-title">Audit Trail</h1>
           <p className="cmd-subtitle">
-            Activity monitoring across factory staff and admin actions (local demo records).
+            Activity monitoring across factory staff and admin actions.
           </p>
         </div>
         {currentUser && (
@@ -358,6 +361,19 @@ export function AuditTrailView({
                 </button>
               );
             })}
+            {hasMore && onLoadMore && (
+              <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 10 }}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={loadingMore}
+                  disabled={loadingMore}
+                  onClick={onLoadMore}
+                >
+                  {loadingMore ? 'Loading older logs...' : 'Load more'}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Card>

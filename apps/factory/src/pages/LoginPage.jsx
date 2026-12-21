@@ -9,54 +9,22 @@ import {
   ArrowRight,
   AlertCircle,
   CheckCircle2,
-  Building2,
-  ArrowLeft,
   Box,
   Layers,
-  Zap,
-  Monitor,
-  UserCheck,
-  Sparkles,
 } from 'lucide-react';
 import { BrandLogo } from '../components/ui/BrandLogo';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Modal } from '../components/ui/Modal';
+import {
+  sendFactoryPasswordReset,
+  signInFactoryUser,
+} from '../services/firebaseRepository';
 import './LoginPage.css';
 
-const DEMO_STAFF_ACCOUNTS = [
-  {
-    key: 'staff1',
-    staffId: 'stf-1',
-    name: 'Suresh Patil',
-    username: 'suresh.p',
-    email: 'staff@athelitpro.com',
-    title: 'Production Floor Lead',
-    password: 'Staff@2026',
-  },
-  {
-    key: 'staff2',
-    staffId: 'stf-2',
-    name: 'Priya Sharma',
-    username: 'priya.s',
-    email: 'priya@athelitpro.com',
-    title: 'Designer & Print Specialist',
-    password: 'Staff@2026',
-  },
-  {
-    key: 'staff3',
-    staffId: 'stf-3',
-    name: 'Imran Shaikh',
-    username: 'imran.k',
-    email: 'imran@athelitpro.com',
-    title: 'Cutting Master',
-    password: 'Staff@2026',
-  },
-];
-
-export function LoginPage({ onLogin }) {
+export function LoginPage({ onLogin, externalError = '' }) {
   const [roleTab, setRoleTab] = useState('admin'); // 'staff' | 'admin'
-  const [identifier, setIdentifier] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
@@ -66,12 +34,19 @@ export function LoginPage({ onLogin }) {
 
   const [forgotOpen, setForgotOpen] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
-  const [forgotStatus, setForgotStatus] = useState('');
+  const [forgotStatus, setForgotStatus] = useState(''); // '' | 'sending' | 'sent' | 'error'
+  const [forgotErrorMsg, setForgotErrorMsg] = useState('');
   const [focusedField, setFocusedField] = useState('');
 
   const pageRef = useRef(null);
   const cardRef = useRef(null);
   const rafRef = useRef(null);
+
+  useEffect(() => {
+    if (externalError) {
+      setError(externalError);
+    }
+  }, [externalError]);
 
   useEffect(() => {
     return () => {
@@ -86,7 +61,7 @@ export function LoginPage({ onLogin }) {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
       const rect = pageEl.getBoundingClientRect();
-      const nx = ((clientX - rect.left) / rect.width - 0.5) * 2; // -1 to 1
+      const nx = ((clientX - rect.left) / rect.width - 0.5) * 2;
       const ny = ((clientY - rect.top) / rect.height - 0.5) * 2;
       pageEl.style.setProperty('--mx', `${clientX}px`);
       pageEl.style.setProperty('--my', `${clientY}px`);
@@ -117,36 +92,28 @@ export function LoginPage({ onLogin }) {
   const handleMouseLeave = () => {
     if (cardRef.current) {
       cardRef.current.style.setProperty('--card-rx', '0deg');
+      cardElReset();
+    }
+  };
+
+  function cardElReset() {
+    if (cardRef.current) {
       cardRef.current.style.setProperty('--card-ry', '0deg');
     }
-  };
+  }
 
-  const fillDemo = (type) => {
-    setError('');
-    setFieldErrors({});
-    if (type === 'admin') {
-      setRoleTab('admin');
-      setIdentifier('admin@athelitpro.com');
-      setPassword('Admin@2026');
-    } else if (type === 'staff1' || type === 'staff2' || type === 'staff3') {
-      const account = DEMO_STAFF_ACCOUNTS.find((s) => s.key === type) || DEMO_STAFF_ACCOUNTS[0];
-      setRoleTab('staff');
-      setIdentifier(account.email);
-      setPassword(account.password);
-    }
-  };
-
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     const nextErrors = {};
-    if (!identifier.trim()) {
-      nextErrors.identifier = 'Please enter your email or username.';
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      nextErrors.email = 'Please enter a valid work email address.';
     }
     if (!password) {
       nextErrors.password = 'Please enter your password.';
-    } else if (password.length < 4) {
-      nextErrors.password = 'Password must be at least 4 characters.';
+    } else if (password.length < 6) {
+      nextErrors.password = 'Password must be at least 6 characters.';
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -156,60 +123,38 @@ export function LoginPage({ onLogin }) {
 
     setFieldErrors({});
     setLoading(true);
-
-    setTimeout(() => {
-      const normalized = identifier.trim().toLowerCase();
-
-      if (roleTab === 'admin') {
-        if (
-          (normalized === 'admin@athelitpro.com' || normalized === 'admin' || normalized === 'arjun.m') &&
-          password === 'Admin@2026'
-        ) {
-          setLoading(false);
-          onLogin({
-            role: 'admin',
-            staffId: 'stf-5',
-            name: 'Arjun Menon',
-            email: 'admin@athelitpro.com',
-            title: 'Factory Operations Admin',
-          });
-          return;
-        }
-        setLoading(false);
-        setError('Invalid Admin credentials. Use admin@athelitpro.com / Admin@2026.');
-        return;
-      }
-
-      // Staff login (3 distinct factory staff accounts)
-      const matchedStaff = DEMO_STAFF_ACCOUNTS.find(
-        (s) =>
-          (normalized === s.email.toLowerCase() || normalized === s.username.toLowerCase()) &&
-          password === s.password
-      );
-      if (matchedStaff) {
-        setLoading(false);
-        onLogin({
-          role: 'staff',
-          staffId: matchedStaff.staffId,
-          name: matchedStaff.name,
-          email: matchedStaff.email,
-          title: matchedStaff.title,
-        });
-        return;
-      }
-
+    try {
+      const signedInUser = await signInFactoryUser({
+        email: cleanEmail,
+        password,
+        expectedRole: roleTab,
+        rememberMe,
+      });
+      onLogin?.(signedInUser);
+    } catch (err) {
+      setError(err?.message || 'Unable to sign in. Please verify your email and password.');
+    } finally {
       setLoading(false);
-      setError('Invalid Staff credentials. Select a Staff Demo account or use Staff@2026.');
-    }, 350);
+    }
   };
 
-  const handleForgotSubmit = (e) => {
+  const handleForgotSubmit = async (e) => {
     e.preventDefault();
-    if (!forgotEmail.trim() || !forgotEmail.includes('@')) {
+    const clean = forgotEmail.trim();
+    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
       setForgotStatus('error');
+      setForgotErrorMsg('Please enter a valid email address.');
       return;
     }
-    setForgotStatus('sent');
+    setForgotStatus('sending');
+    setForgotErrorMsg('');
+    try {
+      await sendFactoryPasswordReset(clean);
+      setForgotStatus('sent');
+    } catch (err) {
+      setForgotStatus('error');
+      setForgotErrorMsg(err?.message || 'Unable to send password reset email.');
+    }
   };
 
   return (
@@ -349,45 +294,42 @@ export function LoginPage({ onLogin }) {
         {/* Right Auth Card Column */}
         <main className="login-shell">
           <div className="role-pill-wrap" role="tablist" aria-label="Factory Login Role">
-              <span
-                className="role-pill-glide"
-                aria-hidden="true"
-                style={{
-                  transform: roleTab === 'admin' ? 'translateX(100%)' : 'translateX(0%)',
-                }}
-              />
-              <button
-                type="button"
-                role="tab"
-                aria-selected={roleTab === 'staff'}
-                className={`role-pill-btn ${roleTab === 'staff' ? 'role-pill-btn--active' : ''}`}
-                onClick={() => {
-                  setRoleTab('staff');
-                  setError('');
-                }}
-              >
-                <Users size={16} />
-                <span>Staff Login</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={roleTab === 'admin'}
-                className={`role-pill-btn ${roleTab === 'admin' ? 'role-pill-btn--active' : ''}`}
-                onClick={() => {
-                  setRoleTab('admin');
-                  setError('');
-                }}
-              >
-                <ShieldCheck size={16} />
-                <span>Admin Login</span>
-              </button>
-            </div>
+            <span
+              className="role-pill-glide"
+              aria-hidden="true"
+              style={{
+                transform: roleTab === 'admin' ? 'translateX(100%)' : 'translateX(0%)',
+              }}
+            />
+            <button
+              type="button"
+              role="tab"
+              aria-selected={roleTab === 'staff'}
+              className={`role-pill-btn ${roleTab === 'staff' ? 'role-pill-btn--active' : ''}`}
+              onClick={() => {
+                setRoleTab('staff');
+                setError('');
+              }}
+            >
+              <Users size={16} />
+              <span>Staff Login</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={roleTab === 'admin'}
+              className={`role-pill-btn ${roleTab === 'admin' ? 'role-pill-btn--active' : ''}`}
+              onClick={() => {
+                setRoleTab('admin');
+                setError('');
+              }}
+            >
+              <ShieldCheck size={16} />
+              <span>Admin Login</span>
+            </button>
+          </div>
 
-          <div
-            ref={cardRef}
-            className="login-card"
-          >
+          <div ref={cardRef} className="login-card">
             <div className="login-card__sheen" aria-hidden="true" />
             <div className="login-brand">
               <BrandLogo variant="lockup" size="lg" />
@@ -404,22 +346,22 @@ export function LoginPage({ onLogin }) {
 
               <div
                 className={`login-field ${
-                  focusedField === 'identifier' ? 'login-field--focused' : ''
-                } ${identifier ? 'login-field--filled' : ''}`}
-                onFocus={() => setFocusedField('identifier')}
+                  focusedField === 'email' ? 'login-field--focused' : ''
+                } ${email ? 'login-field--filled' : ''}`}
+                onFocus={() => setFocusedField('email')}
                 onBlur={() => setFocusedField('')}
               >
                 <Input
-                  id="login-identifier"
-                  type="text"
+                  id="login-email"
+                  type="email"
                   icon={Mail}
-                  placeholder="Email or Username"
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  error={fieldErrors.identifier}
-                  autoComplete="username"
+                  placeholder="Work Email Address"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  error={fieldErrors.email}
+                  autoComplete="email"
                   trailing={
-                    identifier ? (
+                    email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? (
                       <span className="login-field__check" aria-hidden="true">
                         <CheckCircle2 size={15} />
                       </span>
@@ -447,7 +389,7 @@ export function LoginPage({ onLogin }) {
                   autoComplete="current-password"
                   trailing={
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      {password.length >= 4 && (
+                      {password.length >= 6 && (
                         <span className="login-field__check" aria-hidden="true">
                           <CheckCircle2 size={15} />
                         </span>
@@ -480,8 +422,9 @@ export function LoginPage({ onLogin }) {
                   type="button"
                   className="login-forgot-btn"
                   onClick={() => {
-                    setForgotEmail('');
+                    setForgotEmail(email.trim());
                     setForgotStatus('');
+                    setForgotErrorMsg('');
                     setForgotOpen(true);
                   }}
                 >
@@ -504,35 +447,6 @@ export function LoginPage({ onLogin }) {
                 </Button>
               </div>
             </form>
-
-            {/* Clearly identified demo mode helper */}
-            <div className="demo-helper">
-              <div className="demo-helper__label">
-                <span>Demo Environment (Local Sample Data)</span>
-                <span className="demo-helper__tag">
-                  <Zap size={12} />
-                  <span>One-click fill</span>
-                </span>
-              </div>
-              <div className="demo-helper__actions">
-                <Button variant="secondary" size="sm" onClick={() => fillDemo('admin')}>
-                  <Monitor size={13} />
-                  <span>Admin</span>
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => fillDemo('staff1')}>
-                  <Users size={13} />
-                  <span>Staff: Suresh</span>
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => fillDemo('staff2')}>
-                  <Users size={13} />
-                  <span>Staff: Priya</span>
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => fillDemo('staff3')}>
-                  <Users size={13} />
-                  <span>Staff: Imran</span>
-                </Button>
-              </div>
-            </div>
           </div>
         </main>
       </div>
@@ -577,7 +491,6 @@ export function LoginPage({ onLogin }) {
             </linearGradient>
           </defs>
 
-          {/* Paved concrete apron, sidewalk curb & expansion joints */}
           <polygon points="0,200 645,186 660,240 0,240" fill="url(#facApron)" />
           <line x1="0" y1="202" x2="635" y2="187" stroke="#96B8E9" strokeWidth="1.2" strokeOpacity="0.65" />
           <line x1="0" y1="215" x2="565" y2="196" stroke="#B5CEF3" strokeWidth="0.9" strokeOpacity="0.45" />
@@ -585,14 +498,11 @@ export function LoginPage({ onLogin }) {
           <line x1="275" y1="197" x2="255" y2="230" stroke="#B5CEF3" strokeWidth="0.8" strokeOpacity="0.35" />
           <line x1="425" y1="192" x2="412" y2="222" stroke="#B5CEF3" strokeWidth="0.8" strokeOpacity="0.3" />
 
-          {/* Rooftop HVAC units & skylight monitors */}
           <polygon points="246,32 276,37 276,47 246,42" fill="#AECAF2" fillOpacity="0.65" />
           <polygon points="354,50 388,56 388,65 354,59" fill="#BBD3F5" fillOpacity="0.58" />
           <polygon points="452,66 480,71 480,79 452,74" fill="#C7DCF8" fillOpacity="0.5" />
 
-          {/* Left shaded gable wall (anchored at x=0) */}
           <polygon points="0,62 146,24 146,200 0,200" fill="url(#facLeftWall)" />
-          {/* Left wall horizontal multi-pane window */}
           <polygon
             points="0,98 108,76 108,125 0,138"
             fill="url(#facGlass)"
@@ -603,20 +513,15 @@ export function LoginPage({ onLogin }) {
           <line x1="36" y1="91" x2="36" y2="134" stroke="#DCE9FB" strokeWidth="1" strokeOpacity="0.7" />
           <line x1="72" y1="84" x2="72" y2="129" stroke="#DCE9FB" strokeWidth="1.1" strokeOpacity="0.75" />
           <polygon points="10,101 32,96 16,133 0,135" fill="#FFFFFF" fillOpacity="0.24" />
-          {/* Left wall foundation plinth */}
           <polygon points="0,188 146,188 146,200 0,200" fill="#A6C4EE" fillOpacity="0.48" />
 
-          {/* Front receding main facade */}
           <polygon points="146,24 590,100 590,187 146,200" fill="url(#facFrontWall)" />
-          {/* Front plinth trim */}
           <polygon points="146,188 590,178 590,187 146,200" fill="#D5E5FA" fillOpacity="0.55" />
 
-          {/* Parapet roof coping & overhang shadow */}
           <polygon points="0,58 146,19 594,97 594,102 146,26 0,64" fill="#A9C7F1" fillOpacity="0.82" />
           <polyline points="0,59 146,20 594,98" stroke="#739EE0" strokeWidth="1.5" strokeOpacity="0.82" />
           <line x1="146" y1="24" x2="146" y2="200" stroke="#85ACE7" strokeWidth="1.6" strokeOpacity="0.78" />
 
-          {/* Subtle corrugated cladding seams */}
           {[160, 174, 286, 298, 412, 504].map((sx, idx) => {
             const t = (sx - 146) / (590 - 146);
             const yTop = 24 + t * (100 - 24);
@@ -626,19 +531,15 @@ export function LoginPage({ onLogin }) {
             );
           })}
 
-          {/* Exterior architectural wall sconces casting subtle light cones */}
           <polygon points="178,108 184,108 190,138 172,138" fill="url(#facSconce)" />
           <polygon points="268,112 274,112 279,140 263,140" fill="url(#facSconce)" />
 
-          {/* AthleitPRO A + Lightning Bolt emblem + architectural fascia bar on Bay 1 */}
           <g transform="translate(208, 49) scale(0.98)">
             <path d="M24 0 L8 42 L17 38 L24 20 L31 36 L41 33 Z" fill="url(#facLogoBlue)" opacity="0.92" />
             <path d="M15 28 L46 11 L32 23 L40 24 L12 39 Z" fill="#0B5ED7" opacity="0.82" />
           </g>
-          {/* Bay 01 fascia badge */}
           <polygon points="212,101 244,103 244,110 212,108" fill="#88AEE7" fillOpacity="0.55" rx="1" />
 
-          {/* Bay 1: Recessed Primary Roll-Up Loading Shutter + overhead canopy */}
           <polygon points="175,112 280,118 280,121 175,115" fill="#719BDF" fillOpacity="0.7" />
           <polygon points="177,115 278,121 278,196 177,198" fill="#7CA3DF" fillOpacity="0.34" />
           <polygon
@@ -661,11 +562,9 @@ export function LoginPage({ onLogin }) {
               strokeOpacity="0.48"
             />
           ))}
-          {/* Dock bumper guards & safety bollards */}
           <rect x="169" y="176" width="4" height="22" rx="1.5" fill="#5D87CE" fillOpacity="0.7" />
           <rect x="280" y="175" width="4" height="21" rx="1.5" fill="#5D87CE" fillOpacity="0.7" />
 
-          {/* Bay 2: Long 6-Pane Production Window Ribbon with interior rack silhouettes */}
           <polygon
             points="306,104 420,116 420,144 306,137"
             fill="url(#facGlass)"
@@ -684,11 +583,9 @@ export function LoginPage({ onLogin }) {
           <polygon points="312,106 326,107 318,136 308,135" fill="#FFFFFF" fillOpacity="0.28" />
           <polygon points="368,112 380,113 372,140 364,139" fill="#FFFFFF" fillOpacity="0.22" />
 
-          {/* Two personnel doors with transom glass below Bay 2 windows */}
           <polygon points="352,160 366,160 366,193 352,194" fill="#A0C0EC" fillOpacity="0.68" stroke="#7FA7E5" strokeWidth="0.75" />
           <polygon points="388,162 400,162 400,192 388,193" fill="#B1CCF2" fillOpacity="0.58" stroke="#89AFE7" strokeWidth="0.75" />
 
-          {/* Bay 3 & 4: Continuous Clerestory Window Strip */}
           <polygon
             points="426,117 582,133 582,150 426,144"
             fill="url(#facGlass)"
@@ -705,7 +602,6 @@ export function LoginPage({ onLogin }) {
             );
           })}
 
-          {/* Secondary loading shutters */}
           <polygon points="430,151 470,153 470,189 430,190" fill="url(#facShutterSoft)" stroke="#95B8EB" strokeWidth="0.7" />
           <polygon points="478,154 514,156 514,188 478,189" fill="url(#facShutterSoft)" stroke="#A3C2EE" strokeWidth="0.65" />
           {[0, 1, 2, 3, 4].map((i) => (
@@ -715,7 +611,6 @@ export function LoginPage({ onLogin }) {
             </g>
           ))}
 
-          {/* Layered architectural landscaping shrubs */}
           <g fill="#789FD6" fillOpacity="0.56">
             <ellipse cx="20" cy="196" rx="16" ry="9" />
             <ellipse cx="44" cy="193" rx="20" ry="12.5" />
@@ -744,7 +639,11 @@ export function LoginPage({ onLogin }) {
               Close
             </Button>
             {forgotStatus !== 'sent' && (
-              <Button variant="primary" onClick={handleForgotSubmit}>
+              <Button
+                variant="primary"
+                loading={forgotStatus === 'sending'}
+                onClick={handleForgotSubmit}
+              >
                 Send Reset Link
               </Button>
             )}
@@ -755,18 +654,17 @@ export function LoginPage({ onLogin }) {
           <div className="ui-alert ui-alert--success">
             <CheckCircle2 size={18} style={{ flexShrink: 0, marginTop: 1 }} />
             <div>
-              <strong>Reset instructions queued (Demo)</strong>
+              <strong>Password reset email sent</strong>
               <p style={{ margin: '4px 0 0' }}>
-                In a connected production environment, a password reset link would be sent to{' '}
-                <strong>{forgotEmail}</strong>.
+                If an account exists for <strong>{forgotEmail}</strong>, a password reset link has
+                been sent to that inbox.
               </p>
             </div>
           </div>
         ) : (
           <form onSubmit={handleForgotSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <p style={{ margin: 0, fontSize: 13.5, color: 'var(--color-ink-secondary)' }}>
-              Enter your registered email address and your factory administrator or reset service will send recovery
-              instructions.
+              Enter your registered work email address and we will send you a password reset link.
             </p>
             <Input
               id="forgot-email"
@@ -776,7 +674,7 @@ export function LoginPage({ onLogin }) {
               placeholder="you@athelitpro.com"
               value={forgotEmail}
               onChange={(e) => setForgotEmail(e.target.value)}
-              error={forgotStatus === 'error' ? 'Please enter a valid email address.' : ''}
+              error={forgotStatus === 'error' ? forgotErrorMsg : ''}
             />
           </form>
         )}

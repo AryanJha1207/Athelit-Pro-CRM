@@ -321,7 +321,12 @@ export function OverviewView({
             </button>
           </div>
           <div className="ov-card">
-            {activeOrders.slice(0, 4).map((order, i) => {
+            {activeOrders.length === 0 ? (
+              <div className="ui-empty" style={{ padding: '24px 12px' }}>
+                <div className="ui-empty__title">No active orders on the floor</div>
+              </div>
+            ) : (
+              activeOrders.slice(0, 4).map((order, i) => {
               const idx = Math.max(
                 0,
                 stages.findIndex((s) => s.id === order.stageId)
@@ -357,7 +362,8 @@ export function OverviewView({
                   </div>
                 </button>
               );
-            })}
+            })
+            )}
           </div>
         </div>
       </div>
@@ -408,22 +414,30 @@ export function OverviewView({
             )}
           </div>
           <div className="ov-card">
-            {customerSummary.map((c) => (
-              <div key={c.id} className="bar-row">
-                <div className="bar-row__label">
-                  <span>{c.name}</span>
-                  <strong>
-                    {c.orderCount} {c.orderCount === 1 ? 'order' : 'orders'}
-                  </strong>
-                </div>
-                <div className="bar-row__track">
-                  <div
-                    className="bar-row__fill"
-                    style={{ width: `${Math.round((c.orderCount / maxCustOrders) * 100)}%` }}
-                  />
+            {customerSummary.length === 0 ? (
+              <div className="ui-empty" style={{ padding: '20px 10px' }}>
+                <div className="ui-empty__title">
+                  {isAdmin ? 'No customer orders yet' : 'Admin visibility only'}
                 </div>
               </div>
-            ))}
+            ) : (
+              customerSummary.map((c) => (
+                <div key={c.id} className="bar-row">
+                  <div className="bar-row__label">
+                    <span>{c.name}</span>
+                    <strong>
+                      {c.orderCount} {c.orderCount === 1 ? 'order' : 'orders'}
+                    </strong>
+                  </div>
+                  <div className="bar-row__track">
+                    <div
+                      className="bar-row__fill"
+                      style={{ width: `${Math.round((c.orderCount / maxCustOrders) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
 
@@ -438,32 +452,40 @@ export function OverviewView({
             )}
           </div>
           <div className="ov-card">
-            {staffList.slice(0, 4).map((stf) => {
-              const count = orders.filter((o) => o.assignedStaffId === stf.id).length;
-              const init = stf.name
-                .split(' ')
-                .map((p) => p[0])
-                .join('')
-                .slice(0, 2)
-                .toUpperCase();
-              return (
-                <div
-                  key={stf.id}
-                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                    <span className="ov-avatar-tile" style={{ width: 32, height: 32, borderRadius: 99, fontSize: 11 }}>
-                      {init}
-                    </span>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontWeight: 600, fontSize: 13 }}>{stf.name}</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--color-ink-muted)' }}>{stf.department}</div>
-                    </div>
-                  </div>
-                  <Badge tone={count > 0 ? 'blue' : 'neutral'}>{count} orders</Badge>
+            {staffList.length === 0 ? (
+              <div className="ui-empty" style={{ padding: '20px 10px' }}>
+                <div className="ui-empty__title">
+                  {isAdmin ? 'No staff members yet' : 'Admin visibility only'}
                 </div>
-              );
-            })}
+              </div>
+            ) : (
+              staffList.slice(0, 4).map((stf) => {
+                const count = orders.filter((o) => o.assignedStaffId === stf.id).length;
+                const init = stf.name
+                  .split(' ')
+                  .map((p) => p[0])
+                  .join('')
+                  .slice(0, 2)
+                  .toUpperCase();
+                return (
+                  <div
+                    key={stf.id}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      <span className="ov-avatar-tile" style={{ width: 32, height: 32, borderRadius: 99, fontSize: 11 }}>
+                        {init}
+                      </span>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, fontSize: 13 }}>{stf.name}</div>
+                        <div style={{ fontSize: 11.5, color: 'var(--color-ink-muted)' }}>{stf.department}</div>
+                      </div>
+                    </div>
+                    <Badge tone={count > 0 ? 'blue' : 'neutral'}>{count} orders</Badge>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
       </div>
